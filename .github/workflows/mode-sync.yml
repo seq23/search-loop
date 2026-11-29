@@ -9,8 +9,11 @@ on:
     - cron: "7 * * * *"
   workflow_dispatch:
 
+# v1.17.4: main requires a pull request ("lockdown: main" ruleset, boss-os
+# scripts/ops/repo-lockdown.mjs). This job pushes with the repo's deploy key, the one
+# bypass, held only in the main-only reviewed-main environment; GITHUB_TOKEN stays read.
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: mode-sync
@@ -18,10 +21,13 @@ concurrency:
 
 jobs:
   sync:
+    environment: reviewed-main
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+        with:
+          ssh-key: ${{ secrets.MAIN_DEPLOY_KEY }}
       - name: Mirror SEARCH_LOOP_MODE into control/mode.json
         env:
           WANT: ${{ vars.SEARCH_LOOP_MODE }}

@@ -19,17 +19,24 @@ jobs:
   # tagged vX.Y.Z and the moving v1 tag every caller pins is moved to it, only after
   # the check above passed on that commit. Before this, tags were moved by hand after
   # each merge, and a merged engine fix reached no site until someone did.
+  # v1.17.4 (29 Nov 2026): v* tags are locked by the "lockdown: release tags" ruleset
+  # (boss-os scripts/ops/repo-lockdown.mjs): only the admin and this repo's deploy key may
+  # create, move or delete one. The key lives only in the reviewed-main environment, which
+  # deploys from main alone, so a workflow on any other branch cannot get it, and
+  # GITHUB_TOKEN (any branch can ask for contents: write) can no longer move v1.
   release:
     needs: check
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    environment: reviewed-main
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          ssh-key: ${{ secrets.MAIN_DEPLOY_KEY }}
       - name: Tag vX.Y.Z and move v1
         env:
           SUBJECT: ${{ github.event.head_commit.message }}
