@@ -212,7 +212,7 @@ export function selfTestCases() {
     ['ALLOWLIST_UNREADABLE: unknown group', { 'scripts/probe.mjs': 'x\n', [ALLOW_FILE]: allow([{ ...probe, group: 'A' }]) }, 1, 'NAMED STOP [ALLOWLIST_UNREADABLE]'],
     ['ALLOWLIST_UNREADABLE: reason under 4 words', { 'scripts/probe.mjs': 'x\n', [ALLOW_FILE]: allow([{ ...probe, reason: 'probe' }]) }, 1, 'NAMED STOP [ALLOWLIST_UNREADABLE]'],
     ['NOTHING_SCANNED: no code tracked', { 'README.md': 'claude-opus-4-5\n' }, 1, 'NAMED STOP [NOTHING_SCANNED]'],
-    ['NOTHING_SCANNED: not a git repo', null, 1, 'NAMED STOP [NOTHING_SCANNED]'],
+    ['NOTHING_SCANNED: not a git repo', null, 1, 'NAMED STOP [NOTHING_SCANNED] git ls-files failed'],
     ['ALLOW_STALE: glob matches no file', { 'src/a.mjs': 'x\n', [ALLOW_FILE]: allow([probe]) }, 1, 'NAMED STOP [ALLOW_STALE] scripts/probe.mjs'],
   ];
 }
