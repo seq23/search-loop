@@ -51,7 +51,7 @@ cannot be read is `NAMED STOP [MODEL_PLAN_UNREADABLE]`: nothing is generated, th
   runs `workers_ai_cf2` and `workers_ai_main`, the latter only inside the main account's free daily allowance, read
   live before every call and closed when it cannot be read), or `node bin/free-read.mjs --stdin` from any language.
   `node bin/free-read.mjs --check --kind 4 [--ping]` proves the plan reads and every OpenRouter model it names is still
-  listed at $0 (CI runs it); `--ping` makes one marked TEST read.
+  listed at $0 (`npm run check` runs it, so CI does); `--ping` makes one marked TEST read.
 - Any lane whose endpoint answers HTTP 200 without JSON is closed for the run.
 - Per-minute 429s back off (up to 3 rounds, ≤ 6 minutes of waiting) and retry across lanes before giving up.
 - **Time limits (never a hang):** each model request 90 s (OpenRouter is asked with reasoning off: thinking models given `effort: low, exclude` spent the whole token budget on hidden reasoning and timed out, measured 2 Nov 2026); each model call (all lanes, models and backoff) 4 min; a model that times out is skipped for the rest of the run. Every other request (sources, Search Console, Cloudflare, IndexNow, autocomplete) has a timeout and at most one retry. The run has a **soft budget** of 35 min after the stagger (`SEARCH_LOOP_SOFT_MINUTES`): nothing new starts after it, the run writes its report and commits what it has (`NAMED NOTE [RUN_TIME_BUDGET]`, searches stay queued). A **watchdog** at 55 min (`SEARCH_LOOP_HARD_MINUTES`) ends a stuck run with `NAMED STOP [RUN_HUNG]` naming the stage; the job itself times out at 100 min. `progress +Nm <stage>` lines show where time goes.

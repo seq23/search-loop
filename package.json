@@ -20,6 +20,7 @@
     "test": "node --test test/*.test.mjs",
     "self-test": "node bin/search-loop.mjs --self-test",
     "validate": "node validators/validate.mjs && node validators/validate.mjs --self-test",
-    "check": "npm run validate && npm test && npm run self-test"
+    "check": "npm run validate && npm test && npm run self-test && npm run plan-check",
+    "plan-check": "node bin/free-read.mjs --check --kind 4"
   }
 }
