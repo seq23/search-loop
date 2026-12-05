@@ -34,3 +34,11 @@ test('a model failure keeps the original draft', async () => {
   const out = await lengthenShort(draft, { cfg: {}, chat: async () => ({ ok: false }) });
   assert.equal(out.direct_answer, 'Short.');
 });
+
+test('the build loop runs lengthenShort on every draft before the gate', async () => {
+  const fs = await import('node:fs');
+  const src = fs.readFileSync(new URL('../src/build.mjs', import.meta.url), 'utf8');
+  const call = src.indexOf('draft = await lengthenShort(draft, { cfg, chat, fetchImpl });');
+  assert.ok(call > 0, 'the build loop must call lengthenShort');
+  assert.ok(call < src.indexOf('gateReport({ query: target.query'), 'lengthenShort runs before the gate');
+});
