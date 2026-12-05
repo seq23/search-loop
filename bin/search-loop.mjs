@@ -18,7 +18,7 @@ import { publishedFrozen } from '../src/config.mjs';
 import { NamedStop, EXIT, isoWeek, centralDate, writeJson, startClock, progress, runClock } from '../src/util.mjs';
 import { selfTest } from '../src/self-test.mjs';
 import { draftSlot } from '../src/slot.mjs';
-import { resetLanes, noFreeModelStreak, loadRouting } from '../src/llm.mjs';
+import { resetLanes, noFreeModelStreak } from '../src/llm.mjs';
 import crypto from 'node:crypto';
 import { treeSnapshot, pagesWritten } from '../src/written.mjs';
 
@@ -170,14 +170,13 @@ async function main() {
   if (o['self-test']) { const r = await selfTest(); console.log(r); return; }
   const cmd = o._[0] || 'run';
   if (cmd === 'validate-config') {
-    // Config only: no network, no model call. Also loads the routing file the run
-    // would load (llm.routing_file or the engine's), so a routing file that breaks
-    // the $0 contract fails here, on the pull request, with the run's own FAIL_LOUD
-    // message (peace-be-still, 18 Nov 2026: every scheduled run failed on it).
+    // Config only: no network, no model call. The model route is the model plan (boss-os
+    // chains.json, read by src/free-reader.mjs at run time), never a site file: a site's
+    // old llm.routing_file is ignored and said so.
     const { cfg, problems } = loadConfig(o.config || 'search-loop.config.json', path.resolve(o.root || process.cwd()));
-    if (cfg) { try { loadRouting(cfg); } catch (e) { problems.push(String(e?.message || e)); } }
     if (problems.length) throw new NamedStop('CONFIG_INVALID', problems.join('; '), EXIT.PROBLEMS);
-    console.log('config OK (config and model routing)');
+    if (cfg?.llm?.routing_file) console.log(`note: llm.routing_file (${cfg.llm.routing_file}) is ignored since v1.18.0: the model plan (boss-os chains.json, kind 4) decides every model; delete the key and the file`);
+    console.log('config OK (the model route is the plan, read at run time)');
     return;
   }
   if (cmd === 'draft-slot') {
@@ -204,6 +203,8 @@ async function main() {
   console.log(r.census);
   if (o['github-output'] && process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, Object.entries(githubOutputs(r)).map(([k, v]) => `${k}=${v}\n`).join(''));
   if (r.nothing && r.mode !== 'off') throw new NamedStop('NOTHING_DONE', 'no search was found, no page built and no page checked this run; the report above says which source was not read', EXIT.NOTHING);
+  const planStop = r.report.notes.find((n) => /NAMED STOP \[MODEL_PLAN_UNREADABLE\]/.test(n));
+  if (planStop && !r.did.check?.checked && !r.did.find) throw new NamedStop('MODEL_PLAN_UNREADABLE', planStop, EXIT.PROBLEMS);
   const keyStop = r.report.notes.find((n) => /NAMED STOP \[FREE_MODEL_KEY_(MISSING|REFUSED)\]/.test(n));
   if (keyStop && !r.did.check?.checked && !r.did.find) throw new NamedStop('FREE_MODEL_KEY', keyStop, EXIT.CREDENTIAL);
 }

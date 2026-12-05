@@ -15,6 +15,10 @@ jobs:
         with:
           node-version: 24
       - run: npm run check
+      # The model plan (boss-os chains.json) reads, and every OpenRouter model kind 4 names is still
+      # listed at $0. Red here means the plan, not this repo, needs a fix (boss-os models.openrouter_free).
+      - name: Model plan reads and $0 holds (live, keyless)
+        run: node bin/free-read.mjs --check --kind 4
   # Release (v1.9.0): a merge whose title starts "vX.Y.Z:" (this repo's convention) is
   # tagged vX.Y.Z and the moving v1 tag every caller pins is moved to it, only after
   # the check above passed on that commit. Before this, tags were moved by hand after
