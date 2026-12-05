@@ -1,0 +1,29 @@
+{
+  "allow": [
+    {
+      "glob": "src/free-reader.mjs",
+      "group": "R",
+      "reason": "the free reader itself: reads boss-os chains.json and calls the free lanes it names"
+    },
+    {
+      "glob": "bin/model-call-check.mjs",
+      "group": "D",
+      "reason": "the guard itself: its patterns and self-test fixtures name model ids"
+    },
+    {
+      "glob": "test/model-call-check.test.mjs",
+      "group": "D",
+      "reason": "tests of the guard: its inputs name model ids on purpose"
+    },
+    {
+      "glob": "test/free-reader.test.mjs",
+      "group": "D",
+      "reason": "tests of the free reader with fake lanes and ids"
+    },
+    {
+      "glob": "test/plan-fixture.mjs",
+      "group": "D",
+      "reason": "fixture copy of the plan the reader tests load"
+    }
+  ]
+}
