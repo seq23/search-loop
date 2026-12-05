@@ -9,7 +9,7 @@ import { buildIndex } from './site-index.mjs';
 import { freeChat, parseJsonAnswer } from './llm.mjs';
 import { render, pageRel, pageUrl, withRelatedLink, fitMeta } from './render.mjs';
 import { gateReport, LIMITS, GATE_VERSION, rivalPattern } from './gate.mjs';
-import { centralDate, slugify, tokenOverlap, shingles, stripTags, sha256, fetchText, daysBetween, pastSoft, progress } from './util.mjs';
+import { centralDate, slugify, tokenOverlap, shingles, stripTags, sha256, fetchText, daysBetween, pastSoft, progress, wordCount } from './util.mjs';
 import { intentKey as keyOf } from './find.mjs';
 import { currentCap, liveEnginePages, recordHeld, CAP_DEFAULTS } from './cap.mjs';
 import { corpusFor, matchIntent, matchAnswer, engineAnswers, intentWords, siteWordsOf, answerShingles } from './distinct.mjs';
@@ -33,6 +33,42 @@ export const fixableDrop = (d) => Array.isArray(d.reason) && d.reason.length > 0
 const NOT_ENGLISH = /\b(gibt|es|was|besseres|kosten|sessie|hoe|vaak|vinden|wat|het|een|und|oder|wie|f\u00fcr|ist|nicht|que|para|como|los|las|por|qu\u00e9|c'est|pour|avec|les|des|une|est)\b|[\u00e0-\u00ff\u00df]/i;
 export const retryWaitDays = (d, dropsOfQuery) => (fixableDrop(d) && dropsOfQuery < FIXABLE_MAX_DROPS ? FIXABLE_RETRY_DAYS : DROP_RETRY_DAYS);
 export const offLanguage = (cfg, query) => (cfg.language || 'en').startsWith('en') && NOT_ENGLISH.test(String(query));
+// v1.22.0 (5 Dec 2026, her words: "this is very very fucking important… we need to sort this shit out asap"):
+// the top drop reason across her sites was length, not facts: porchandparty901.com's ledger held
+// "b5 FAQ answer is N words" 44 times; wekeepyouspry.com and peacebestillapp.com the same. Free models
+// write 18-28 word answers and a whole-page redraft rarely fixes it. So before the gate, every answer
+// under the floor (the direct answer and each FAQ answer) goes back to the model in ONE small call:
+// "the same answer in 45-55 words, no new facts". A rewrite is kept only when it lands in the band and
+// adds no number, price or capitalised name the original lacked; anything else keeps the original,
+// and the gate judges it as before. Nothing is padded by code.
+export const LENGTHEN_BAND = [LIMITS.faqAnswer[0], 70];
+const numbersOf = (t) => new Set(String(t).match(/\$?\d[\d,.]*%?/g) || []);
+const namesOf = (t) => new Set((String(t).match(/(?<!^|[.!?]\s)\b[A-Z][a-z]{2,}\b/g) || []));
+export function keepRewrite(before, after) {
+  const n = wordCount(after);
+  if (!after || n < LENGTHEN_BAND[0] || n > LENGTHEN_BAND[1]) return false;
+  const bn = numbersOf(before); for (const x of numbersOf(after)) if (!bn.has(x)) return false;
+  const bw = new Set(String(before).split(/\W+/)); for (const x of namesOf(after)) if (!bw.has(x)) return false;
+  return true;
+}
+export async function lengthenShort(draft, { cfg, chat, fetchImpl }) {
+  if (!draft) return draft;
+  const short = [];
+  if (wordCount(draft.direct_answer) < LIMITS.answer[0]) short.push({ id: 'answer', text: draft.direct_answer });
+  (draft.faq || []).forEach((f, i) => { if (wordCount(f.a) < LIMITS.faqAnswer[0]) short.push({ id: `faq${i}`, q: f.q, text: f.a }); });
+  if (!short.length) return draft;
+  const ask = 'Rewrite each answer below to 45-55 words. Keep the same meaning and the same facts. Add no new number, price, date, name, promise or claim: explain, give the reason or the next step instead. Plain words. Reply with only JSON: {"items":[{"id":"...","text":"..."}]}\n\n' + JSON.stringify({ items: short });
+  const r = await chat({ cfg, messages: [{ role: 'user', content: ask }], fetchImpl });
+  if (!r?.ok) return draft;
+  const got = new Map(((parseJsonAnswer(r.answer) || {}).items || []).map((x) => [x.id, String(x.text || '').trim()]));
+  const out = { ...draft, faq: (draft.faq || []).map((f) => ({ ...f })) };
+  for (const it of short) {
+    const t = got.get(it.id); if (!keepRewrite(it.text, t)) continue;
+    if (it.id === 'answer') out.direct_answer = t; else out.faq[Number(it.id.slice(3))].a = t;
+  }
+  return out;
+}
+
 export const MAX_ATTEMPTS = 3; // one draft + two fix passes, then drop
 
 export function menuRoutes(cfg) {
@@ -382,6 +418,7 @@ export async function build(cfg, { mode, rules, now = new Date(), fetchImpl = fe
       draft = cleanDraft(parsed);
       if (!draft) { problems = ['the answer was not the JSON object asked for, with every key filled']; continue; }
       draft.meta_description = fitMeta(draft.meta_description);
+      draft = await lengthenShort(draft, { cfg, chat, fetchImpl });
       const choosing = Boolean(target.comparison || target.seed);
       draft.facts = await verifyFacts(draft.facts, fetchImpl, choosing ? draft.rivals || [] : []);
       html = render(cfg, { slug, draft, related: related.map((p) => ({ route: p.route, anchor: p.h1 || p.title })), published: today });

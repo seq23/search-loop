@@ -270,6 +270,10 @@ jobs:
 | `PUSH_CONFLICT` / `PUSH_FAILED` | 9 | ledger and pages not pushed | see above |
 | `RUN_HUNG` | 9 | watchdog at 55 min | read the `progress` lines |
 
+### Short answers get one rewrite before the gate (v1.22.0)
+
+The top drop reason across her sites (5 Dec 2026) was length, not facts: porchandparty901.com's ledger held "b5 FAQ answer is N words" 44 times, and wekeepyouspry.com and peacebestillapp.com showed the same. Before the gate, every answer under the floor (the direct answer and each FAQ answer) goes back to the free model in ONE small call: "the same answer in 45-55 words, no new facts". A rewrite is kept only when it lands in 40-70 words and adds no number, price or capitalised name the original lacked. Otherwise the original is kept and the gate judges it as before. Code never pads text. One extra model call per draft at most, and only when something is short (`lengthenShort`, `keepRewrite` in `src/build.mjs`; tests in `test/lengthen.test.mjs`).
+
 ### ZERO_PUBLISHED: a site that publishes nothing turns red (v1.21.0)
 
 Her order, 5 Dec 2026: a run that publishes 0 pages for 2 runs in a row turns red, never "success". `runs.json` keeps `zero_published` (`since`, `runs`, `quota`, the drop reasons summed over the streak) per site config (each config has its own `ledger_dir`). Code: `src/zero-published.mjs`.
