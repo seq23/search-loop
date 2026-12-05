@@ -124,6 +124,15 @@ test('missing model key (no lane has any credential) is a named stop line; CHECK
   assert.equal(r.report.state, 'stopped');
 });
 
+test('a model plan that cannot be read is a named stop line in BUILD, never a quiet note; CHECK and report still run', async () => {
+  const root = site();
+  const unreadable = async () => ({ ok: false, stop: 'MODEL_PLAN_UNREADABLE', reason: 'MODEL_PLAN_UNREADABLE https://raw.githubusercontent.com/...: HTTP 404' });
+  const r = await run({ root, now: NOW, 'global-mode': 'normal', fetchImpl: fakeFetch(), chat: unreadable });
+  assert.match(r.report.notes.join('\n'), /NAMED STOP \[MODEL_PLAN_UNREADABLE\]/);
+  assert.doesNotMatch(r.report.notes.join('\n'), /FREE_MODEL_RATE_LIMITED/);
+  assert.equal(r.report.state, 'stopped');
+});
+
 test('a draft under 75% of a floor keeps failing the gate and is dropped, never published', async () => {
   const root = site();
   // Under 450 words (75% of the 600 aim): thin, dropped.
