@@ -6,7 +6,8 @@ import path from 'node:path';
 // Exit codes (rule-zero-shapes): 0 work done and visible, 1 problems found,
 // 2 nothing checked / not recorded, 3 credential only the owner can fix,
 // 9 run did not complete, 75 could not verify.
-export const EXIT = { OK: 0, PROBLEMS: 1, NOTHING: 2, CREDENTIAL: 3, INCOMPLETE: 9, UNVERIFIED: 75 };
+// ZERO_PUBLISHED (4): BUILD had room and made no page 2 runs in a row; red, but never 1 or 9, so the ledger is still committed.
+export const EXIT = { OK: 0, PROBLEMS: 1, NOTHING: 2, CREDENTIAL: 3, ZERO_PUBLISHED: 4, INCOMPLETE: 9, UNVERIFIED: 75 };
 
 export class NamedStop extends Error {
   constructor(code, message, exit = EXIT.NOTHING) {

@@ -17,6 +17,7 @@ import { isProtected, publishedFrozen, approvalOf } from './config.mjs';
 import { laneQueue, laneRatio } from './compete.mjs';
 import { productBrief, productClaims, hasProduct, productName } from './product.mjs';
 import { markSeed } from './seeds.mjs';
+import { reasonHead, addReason } from './zero-published.mjs';
 
 export const DROP_RETRY_DAYS = 28;
 // A drop whose every problem is one the next draft can fix (a length aim, too few
@@ -279,7 +280,9 @@ export function promoteApproved(cfg, appr, L, book, today, result, notes) {
 export async function build(cfg, { mode, rules, now = new Date(), fetchImpl = fetch, chat = freeChat, notes = [] } = {}) {
   const L = ledger(cfg);
   const today = centralDate(now);
-  const result = { published: 0, dropped: 0, attempted: 0, related_links: 0, quota: 0, redirected: 0, held: 0, mode };
+  const result = { published: 0, dropped: 0, attempted: 0, related_links: 0, quota: 0, redirected: 0, held: 0, mode, drop_reasons: {} };
+  // v1.21.0: why each search this run made no page, by problem head (ZERO_PUBLISHED names the top 3).
+  const why = (r) => addReason(result.drop_reasons, reasonHead(r));
   if (!rules.build) { notes.push('BUILD skipped: mode=off'); return result; }
   const book = L.pages();
   book.pages ||= []; book.dropped ||= []; book.redirected ||= [];
@@ -297,7 +300,7 @@ export async function build(cfg, { mode, rules, now = new Date(), fetchImpl = fe
   result.quota = Math.min(dayLeft, room);
   if (!dayLeft) { notes.push(`BUILD: today's limit (${perDay}) already published`); return result; }
   const targets = (L.read('targets', { targets: [] }).targets || []).filter((t) => t.kind === 'new');
-  if (!targets.length) { notes.push('NAMED STOP [NO_TARGETS] FIND has produced no new searches to build; the next weekly FIND refills the list'); return result; }
+  if (!targets.length) { why('NO_TARGETS: FIND has queued no new search'); notes.push('NAMED STOP [NO_TARGETS] FIND has produced no new searches to build; the next weekly FIND refills the list'); return result; }
   const taken = new Set(book.pages.map((p) => keyOf(p.query)));
   // A gate drop (reason is the gate's problem list) recorded under an older gate is
   // retried now; path drops and redirects keep the 28-day wait.
@@ -352,15 +355,15 @@ export async function build(cfg, { mode, rules, now = new Date(), fetchImpl = fe
     const slug = slugify(target.query);
     const rel = pageRel(cfg, slug);
     const route = cfg.output.url_prefix + slug + (cfg.output.format === 'dir-index' ? '/' : '');
-    if (fs.existsSync(path.join(cfg.root, rel)) || (appr && fs.existsSync(path.join(cfg.root, appr.pending_dir, rel))) || isProtected(cfg, rel)) { book.dropped.push({ query: target.query, at: today, reason: 'path exists or is protected' }); result.dropped++; continue; }
+    if (fs.existsSync(path.join(cfg.root, rel)) || (appr && fs.existsSync(path.join(cfg.root, appr.pending_dir, rel))) || isProtected(cfg, rel)) { book.dropped.push({ query: target.query, at: today, reason: 'path exists or is protected' }); why('path exists or is protected'); result.dropped++; continue; }
     const related = pickRelated(cfg, index, target.query, { n: 3 });
     const seed = lastProblems.get(keyOf(target.query)) || null;
     let problems = null; let html = null; let draft = null; let gateNotes = []; let passing = null; let claimNotRead = null;
     for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
       const r = await chat({ cfg, messages: draftPrompt(cfg, target, related, problems || seed), fetchImpl });
       if (!r.ok) {
-        if (r.stop === 'MODEL_TIME_BUDGET') { result.model_failed = (result.model_failed || 0) + 1; notes.push(`NAMED NOTE [RUN_TIME_BUDGET] ${r.reason}`); return finish(); }
-        if (['FREE_MODEL_KEY_MISSING', 'FREE_MODEL_KEY_REFUSED', 'MODEL_PLAN_UNREADABLE', 'UNKNOWN_KIND'].includes(r.stop)) { notes.push(`NAMED STOP [${r.stop}] ${r.reason}; BUILD wrote nothing, CHECK and the report still run`); result.stopped = r.stop; return finish(); }
+        if (r.stop === 'MODEL_TIME_BUDGET') { why('the run time budget was used before a model answered'); result.model_failed = (result.model_failed || 0) + 1; notes.push(`NAMED NOTE [RUN_TIME_BUDGET] ${r.reason}`); return finish(); }
+        if (['FREE_MODEL_KEY_MISSING', 'FREE_MODEL_KEY_REFUSED', 'MODEL_PLAN_UNREADABLE', 'UNKNOWN_KIND'].includes(r.stop)) { notes.push(`NAMED STOP [${r.stop}] ${r.reason}; BUILD wrote nothing, CHECK and the report still run`); why(`${r.stop}: no model key or plan`); result.stopped = r.stop; return finish(); }
         failsInRow++;
         if (r.rateLimited || r.stop === 'NO_FREE_MODEL') {
           result.lanes_out = String(r.reason).slice(0, 400);
@@ -370,7 +373,7 @@ export async function build(cfg, { mode, rules, now = new Date(), fetchImpl = fe
             result.quota = Math.min(result.quota, Math.max(0, 3 - publishedToday));
           }
         }
-        if (failsInRow >= 2) { notes.push('BUILD stopped early: the free model route failed twice in a row'); return finish(); }
+        if (failsInRow >= 2) { why('no answer from the free model'); notes.push('BUILD stopped early: the free model route failed twice in a row'); return finish(); }
         break;
       }
       failsInRow = 0;
@@ -408,16 +411,17 @@ export async function build(cfg, { mode, rules, now = new Date(), fetchImpl = fe
     if (passing && (!html || problems?.length || target.__redirect || !DEFINES.test(draft?.direct_answer || ''))) {
       ({ html, draft, gateNotes } = passing); problems = []; delete target.__redirect;
     }
-    if (target.__redirect) { const m = target.__redirect; delete target.__redirect; redirectToStrengthen(L, book, target, m, { today, stage: 'draft', frozen, cfg }); if (frozen) result.skipped_same_intent = (result.skipped_same_intent || 0) + 1; else result.redirected++; continue; }
+    if (target.__redirect) { const m = target.__redirect; delete target.__redirect; why('same intent as an existing page, so no new page'); redirectToStrengthen(L, book, target, m, { today, stage: 'draft', frozen, cfg }); if (frozen) result.skipped_same_intent = (result.skipped_same_intent || 0) + 1; else result.redirected++; continue; }
     if (claimNotRead && !html) {
-      result.model_failed = (result.model_failed || 0) + 1;
+      result.model_failed = (result.model_failed || 0) + 1; why('product check not read');
       notes.push(`BUILD: "${target.query}" not written: ${claimNotRead}; it stays queued for the next run`);
       markSeed(L, cfg, target.query, { status: 'queued', at: today, reason: `not written yet: ${claimNotRead}` });
       continue;
     }
-    if (!html && !problems) { result.model_failed = (result.model_failed || 0) + 1; continue; } // model never answered: retry next run, not a drop
+    if (!html && !problems) { result.model_failed = (result.model_failed || 0) + 1; why('no answer from the free model'); continue; } // model never answered: retry next run, not a drop
     if (!html || problems?.length) {
       book.dropped.push({ query: target.query, at: today, gate: GATE_VERSION, reason: (problems || ['no draft from the free model']).slice(0, 5) });
+      for (const pr of new Set((problems?.length ? problems : ['no draft from the free model']).map(reasonHead))) why(pr);
       markSeed(L, cfg, target.query, { status: 'queued', at: today, reason: `dropped by the page gate, tried again later: ${String((problems || ['no draft from the free model'])[0]).slice(0, 200)}` });
       result.dropped++;
       continue;
@@ -459,6 +463,7 @@ export async function build(cfg, { mode, rules, now = new Date(), fetchImpl = fe
   if (!heldStop && room < dayLeft && made() >= room && queue.length > considered) heldStop = true;
   return finish();
   function finish() {
+    if (!made() && result.quota && !Object.keys(result.drop_reasons).length) why(considered ? 'searches were tried but none was written' : 'no search left to try: each was built, dropped recently or is off-language');
     if (heldStop || room === 0) {
       result.held = Math.max(0, Math.min(dayLeft - result.published, queue.length - considered));
       if (result.held) { capState = recordHeld(capState, result.held, now); L.write('cap', capState); }

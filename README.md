@@ -55,7 +55,7 @@ cannot be read is `NAMED STOP [MODEL_PLAN_UNREADABLE]`: nothing is generated, th
 - Any lane whose endpoint answers HTTP 200 without JSON is closed for the run.
 - Per-minute 429s back off (up to 3 rounds, ≤ 6 minutes of waiting) and retry across lanes before giving up.
 - **Time limits (never a hang):** each model request 90 s (OpenRouter is asked with reasoning off: thinking models given `effort: low, exclude` spent the whole token budget on hidden reasoning and timed out, measured 2 Nov 2026); each model call (all lanes, models and backoff) 4 min; a model that times out is skipped for the rest of the run. Every other request (sources, Search Console, Cloudflare, IndexNow, autocomplete) has a timeout and at most one retry. The run has a **soft budget** of 35 min after the stagger (`SEARCH_LOOP_SOFT_MINUTES`): nothing new starts after it, the run writes its report and commits what it has (`NAMED NOTE [RUN_TIME_BUDGET]`, searches stay queued). A **watchdog** at 55 min (`SEARCH_LOOP_HARD_MINUTES`) ends a stuck run with `NAMED STOP [RUN_HUNG]` naming the stage; the job itself times out at 100 min. `progress +Nm <stage>` lines show where time goes.
-- When every lane is out: the run drops to `slow` for the day (`NAMED NOTE [FREE_MODEL_RATE_LIMITED]`), the search stays queued for the next run (never dropped), and the report names each closed lane. If BUILD then published nothing, the run writes **`NAMED NOTE [NO_FREE_MODEL]`** (job summary and the weekly report's notes; exit 0, because the next run retries the queued searches — never a red run) and counts the streak in `runs.json` (`no_free_model`); the note names it ("run N in a row since …"). Any run whose lanes answer ends the streak. Only a site with no model credential at all and nothing else done exits red (`NAMED STOP [FREE_MODEL_KEY]`, exit 3): retrying cannot fix a missing key.
+- When every lane is out: the run drops to `slow` for the day (`NAMED NOTE [FREE_MODEL_RATE_LIMITED]`), the search stays queued for the next run (never dropped), and the report names each closed lane. If BUILD then published nothing, the run writes **`NAMED NOTE [NO_FREE_MODEL]`** (job summary and the weekly report's notes; exit 0, because the next run retries the queued searches — never a red run) and counts the streak in `runs.json` (`no_free_model`); the note names it ("run N in a row since …"). Any run whose lanes answer ends the streak. From v1.21.0 a second run in a row with nothing published is also `NAMED STOP [ZERO_PUBLISHED]` (exit 4, below), which names `NO_FREE_MODEL also applies`; the NO_FREE_MODEL line itself stays a note. Only a site with no model credential at all and nothing else done exits red (`NAMED STOP [FREE_MODEL_KEY]`, exit 3): retrying cannot fix a missing key.
 - **Stagger:** a scheduled run waits a fixed, site-specific 0–39 minutes (hash of `site`) before starting, so sites do not hit the shared lanes together; also give each caller its own cron minute. `llm.stagger: false` turns it off; dispatched runs never wait.
 
 ## One model plan in every repo: `model-call-check` (v1.19.0)
@@ -258,7 +258,26 @@ jobs:
 
 ## Exit codes and Rule 0
 
-`0` work done and visible · `1` problems (bad config, bad report) · `2` `NAMED STOP [NOTHING_DONE]` — nothing found, built, checked or measured (a CHECK that read Search Console for its live pages, none due, is work: census `measured=N`) · `3` model key missing/refused with nothing else done · `9` push failed: `NAMED STOP [PUSH_CONFLICT]` (a real conflict outside the ledger) or `NAMED STOP [PUSH_FAILED]` (five refused pushes). The default commit step (`bin/commit-push.mjs`) fetches and rebases onto the moved default branch and retries with jitter, merging the engine's own ledger JSON by record key, so another job pushing to main meanwhile is never a failure. Every run ends with a census line.
+`0` work done and visible · `1` problems (bad config, bad report) · `2` `NAMED STOP [NOTHING_DONE]` — nothing found, built, checked or measured (a CHECK that read Search Console for its live pages, none due, is work: census `measured=N`) · `3` model key missing/refused with nothing else done · `4` `NAMED STOP [ZERO_PUBLISHED]` (v1.21.0, below) · `9` push failed: `NAMED STOP [PUSH_CONFLICT]` (a real conflict outside the ledger) or `NAMED STOP [PUSH_FAILED]` (five refused pushes). The default commit step (`bin/commit-push.mjs`) fetches and rebases onto the moved default branch and retries with jitter, merging the engine's own ledger JSON by record key, so another job pushing to main meanwhile is never a failure. Every run ends with a census line.
+
+### Named stops of a run
+
+| Stop | Exit | Means | Fix |
+|---|---|---|---|
+| `NOTHING_DONE` | 2 | nothing found, built, checked or measured | the report above it names the unread source |
+| `FREE_MODEL_KEY` | 3 | no model credential, nothing else done | set the key from the vault |
+| `ZERO_PUBLISHED` | 4 | BUILD had room and made no page, 2 runs in a row | fix the top drop reason the line names (site config or engine) |
+| `PUSH_CONFLICT` / `PUSH_FAILED` | 9 | ledger and pages not pushed | see above |
+| `RUN_HUNG` | 9 | watchdog at 55 min | read the `progress` lines |
+
+### ZERO_PUBLISHED: a site that publishes nothing turns red (v1.21.0)
+
+Her order, 5 Dec 2026: a run that publishes 0 pages for 2 runs in a row turns red, never "success". `runs.json` keeps `zero_published` (`since`, `runs`, `quota`, the drop reasons summed over the streak) per site config (each config has its own `ledger_dir`). Code: `src/zero-published.mjs`.
+
+- **Counts:** BUILD ran with a quota above 0 (room under the live-page cap and today's limit, mode not off) and made no page (published, or written to the owners' approval queue). **Resets:** any page made. **Neither:** a run wholly held by the cap (`BUILD held by the cap`, quota 0), mode off, or a stage without BUILD (find, check, report); those are named by their own notes. A frozen site (Horse, Hicks) counts like any other: frozen means its published pages are never edited, and it still builds new ones.
+- **First run on v1.21.0:** with no streak yet, the earlier zero days are read from `pages.json`: each day before today with a dropped search after the last page made counts as one run (a lower bound; two runs on one day count once; cap-held days drop nothing). So a site already days without a page (porchandparty901.com: none since 19 Nov 2026) is red on its first v1.21.0 run, not its second. The streak says `seeded_from: "pages.json"`.
+- **At 2 in a row:** `NAMED STOP [ZERO_PUBLISHED] <site>: 0 of quota <n> published, run <k> in a row since <date>; top drop reasons: "<reason head>" x<count>, ...` in the run log, the job summary, the week report's notes and its `zero_published` block (`red: true`), Open Loops (one row per repo, cleared by the first run that publishes), and the census (`zero_published_runs=<k>`). A reason head is the gate problem without its quoted text, URLs and trailing `(...)`, so the same problem on different drafts counts together.
+- **Exit 4, after the ledger is committed:** the workflow's commit step skips only exits 1 and 9, so this run's ledger and the streak land on `main` first; the last step (`Engine exit`) then turns the run red. The plan and key stops keep their own codes; ZERO_PUBLISHED comes before NOTHING_DONE.
 
 ## Develop
 

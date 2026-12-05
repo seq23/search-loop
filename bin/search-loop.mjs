@@ -19,6 +19,7 @@ import { NamedStop, EXIT, isoWeek, centralDate, writeJson, startClock, progress,
 import { selfTest } from '../src/self-test.mjs';
 import { draftSlot } from '../src/slot.mjs';
 import { resetLanes, noFreeModelStreak } from '../src/llm.mjs';
+import { zeroPublishedStreak, zeroPublishedVerdict, zeroPublishedLine, seedFromPages } from '../src/zero-published.mjs';
 import crypto from 'node:crypto';
 import { treeSnapshot, pagesWritten } from '../src/written.mjs';
 
@@ -133,14 +134,22 @@ export async function run(opts) {
   // streak (runs in a row, since when) is kept in runs.json and named in the
   // note so a lasting outage is visible; any run whose lanes answer ends it.
   const lanesOut = Boolean(did.build?.lanes_out && !did.build.published);
+  let zeroStreak = null; let zeroStop = null;
   if (did.build) {
     const runsLedger = L.read('runs', { last_check: null, history: [] });
     const streak = noFreeModelStreak(runsLedger.no_free_model, { out: lanesOut, now });
     if (streak) runsLedger.no_free_model = streak; else delete runsLedger.no_free_model;
+    // ZERO_PUBLISHED (v1.21.0): BUILD had room and made no page, 2 runs in a row -> a red run
+    // (exit 4, after the ledger is committed: the workflow's commit step skips only 1 and 9).
+    const zp = zeroPublishedStreak(runsLedger.zero_published, did.build, { now, seed: runsLedger.zero_published ? null : seedFromPages(L.pages(), centralDate(now)) });
+    if (zp) runsLedger.zero_published = zp; else delete runsLedger.zero_published;
+    zeroStreak = zp || null;
     L.write('runs', runsLedger);
     if (lanesOut) {
       notes.push(`NAMED NOTE [NO_FREE_MODEL] every free model lane is out; 0 of ${did.build.quota} page(s) published, the searches stay queued for the next run (run ${streak.runs} in a row since ${streak.since}) — ${did.build.lanes_out}`);
     }
+    zeroStop = zeroPublishedLine(cfg.site, zeroPublishedVerdict(did.build) === 'count' ? zp : null, { lanesOut });
+    if (zeroStop) notes.push(zeroStop);
   }
   // Site files this run wrote, rewrote or removed: the caller runs the site's finishing step
   // when this is above 0 or could not be read (pages_written in --github-output).
@@ -151,12 +160,12 @@ export async function run(opts) {
   const rules = rulesFor(mode);
   const effectivePace = perDayLimit(cfg, rules);
   const nothing = !did.find && !(did.build?.published) && !(did.build?.attempted) && !(did.build?.redirected) && !(did.build?.held) && !(did.check?.checked) && !(did.check?.measured) && !(did.check?.indexnow) && !did.check?.skipped && !(did.check?.ai_misses?.strengthened);
-  const report = buildReport(cfg, { mode, effectivePace, notes, stopped: Boolean(did.build?.stopped), now, check: did.check || {}, ai });
+  const report = buildReport(cfg, { mode, effectivePace, notes, stopped: Boolean(did.build?.stopped), now, check: did.check || {}, ai, zeroPublished: zeroStreak });
   const rp = checkReport(report);
   if (rp.length) throw new NamedStop('REPORT_SHAPE', rp.join('; '), EXIT.PROBLEMS);
   writeJson(out, report);
-  const census = `search-loop ${cfg.site}: mode=${mode} find=${did.find ? `${did.find.targets} targets${did.find.priority ? ` (${did.find.priority} priority)` : ''}` : 'skipped'} published=${did.build?.published ?? 0}/${did.build?.quota ?? 0} held_by_cap=${did.build?.held ?? 0} redirected=${did.build?.redirected ?? 0} dropped=${did.build?.dropped ?? 0} related_links=${did.build?.related_links ?? 0} checked=${did.check?.checked ?? 0} measured=${did.check?.measured ?? 0} wins=${did.check?.wins ?? 0} strengthened=${did.check?.strengthened ?? 0} undone=${did.check?.undone ?? 0} merged=${did.check?.merged ?? 0} refreshed=${did.check?.refresh?.refreshed ?? 0}/${did.check?.refresh?.due ?? 0} indexnow=${did.check?.indexnow ?? 0} seeds=${typeof report.seeds === 'string' ? 'none' : `${report.seeds.configured}/built:${report.seeds.built.length}/strengthened:${report.seeds.strengthened.length}/answered:${report.seeds.answered_by.length}/refused:${report.seeds.refused.length}/queued:${report.seeds.queued.length}`} pages_written=${written.count ?? 'unknown'} ai_misses=${!ai ? 'skipped' : ai.ok ? `${ai.misses.length}/strengthened:${report.ai_misses.strengthened.length}/new:${report.ai_misses.new_candidates.length}/skipped:${report.ai_misses.skipped.length}/rejected:${report.ai_misses.rejected.length}` : 'could_not_tell'} report=${path.relative(root, out)}`;
-  return { report, census, nothing, mode, did, out, root, cfg, written };
+  const census = `search-loop ${cfg.site}: mode=${mode} find=${did.find ? `${did.find.targets} targets${did.find.priority ? ` (${did.find.priority} priority)` : ''}` : 'skipped'} published=${did.build?.published ?? 0}/${did.build?.quota ?? 0} held_by_cap=${did.build?.held ?? 0} zero_published_runs=${zeroStreak?.runs ?? 0} redirected=${did.build?.redirected ?? 0} dropped=${did.build?.dropped ?? 0} related_links=${did.build?.related_links ?? 0} checked=${did.check?.checked ?? 0} measured=${did.check?.measured ?? 0} wins=${did.check?.wins ?? 0} strengthened=${did.check?.strengthened ?? 0} undone=${did.check?.undone ?? 0} merged=${did.check?.merged ?? 0} refreshed=${did.check?.refresh?.refreshed ?? 0}/${did.check?.refresh?.due ?? 0} indexnow=${did.check?.indexnow ?? 0} seeds=${typeof report.seeds === 'string' ? 'none' : `${report.seeds.configured}/built:${report.seeds.built.length}/strengthened:${report.seeds.strengthened.length}/answered:${report.seeds.answered_by.length}/refused:${report.seeds.refused.length}/queued:${report.seeds.queued.length}`} pages_written=${written.count ?? 'unknown'} ai_misses=${!ai ? 'skipped' : ai.ok ? `${ai.misses.length}/strengthened:${report.ai_misses.strengthened.length}/new:${report.ai_misses.new_candidates.length}/skipped:${report.ai_misses.skipped.length}/rejected:${report.ai_misses.rejected.length}` : 'could_not_tell'} report=${path.relative(root, out)}`;
+  return { report, census, nothing, mode, did, out, root, cfg, written, zeroStop };
 }
 
 // The step outputs the caller workflow reads. pages_written (v1.17.2) gates the site's finishing
@@ -202,11 +211,23 @@ async function main() {
   for (const n of r.report.notes) console.log(`note: ${n}`);
   console.log(r.census);
   if (o['github-output'] && process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, Object.entries(githubOutputs(r)).map(([k, v]) => `${k}=${v}\n`).join(''));
-  if (r.nothing && r.mode !== 'off') throw new NamedStop('NOTHING_DONE', 'no search was found, no page built and no page checked this run; the report above says which source was not read', EXIT.NOTHING);
-  const planStop = r.report.notes.find((n) => /NAMED STOP \[MODEL_PLAN_UNREADABLE\]/.test(n));
-  if (planStop && !r.did.check?.checked && !r.did.find) throw new NamedStop('MODEL_PLAN_UNREADABLE', planStop, EXIT.PROBLEMS);
-  const keyStop = r.report.notes.find((n) => /NAMED STOP \[FREE_MODEL_KEY_(MISSING|REFUSED)\]/.test(n));
-  if (keyStop && !r.did.check?.checked && !r.did.find) throw new NamedStop('FREE_MODEL_KEY', keyStop, EXIT.CREDENTIAL);
+  const stop = exitFor(r);
+  if (stop) throw stop;
+}
+
+// The stop a finished run ends with (null = exit 0), most specific first. Pure; main() throws it.
+export function exitFor(r) {
+  const planNote = r.report.notes.find((n) => /NAMED STOP \[MODEL_PLAN_UNREADABLE\]/.test(n));
+  const plan = planNote && !r.did.check?.checked && !r.did.find ? new NamedStop('MODEL_PLAN_UNREADABLE', planNote, EXIT.PROBLEMS) : null;
+  const keyNote = r.report.notes.find((n) => /NAMED STOP \[FREE_MODEL_KEY_(MISSING|REFUSED)\]/.test(n));
+  const key = keyNote && !r.did.check?.checked && !r.did.find ? new NamedStop('FREE_MODEL_KEY', keyNote, EXIT.CREDENTIAL) : null;
+  // ZERO_PUBLISHED yields only to the plan and key stops (their own codes) and comes before
+  // NOTHING_DONE (its streak and reasons say more). The line is already in the notes, the week
+  // report and the job summary; this makes the run red with exit 4, which the workflow's commit
+  // step does not skip, so the ledger lands first.
+  if (r.zeroStop && !plan && !key) return Object.assign(new Error(r.zeroStop), { stopCode: 'ZERO_PUBLISHED', code: EXIT.ZERO_PUBLISHED });
+  if (r.nothing && r.mode !== 'off') return new NamedStop('NOTHING_DONE', 'no search was found, no page built and no page checked this run; the report above says which source was not read', EXIT.NOTHING);
+  return plan || key || null;
 }
 
 if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith('search-loop.mjs')) {

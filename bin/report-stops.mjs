@@ -11,7 +11,7 @@ import { reportToOpenLoops } from './open-loops.mjs';
 /** Every run-level stop this engine and its workflow can raise. A code here that a run did not print is cleared. */
 export const KNOWN = [
   'RUN_HUNG', 'PUSH_FAILED', 'PUSH_CONFLICT', 'NO_TARGETS', 'NOTHING_DONE', 'CONFIG_INVALID',
-  'FREE_MODEL_KEY_MISSING', 'MODEL_PLAN_UNREADABLE', 'REPORT_SHAPE', 'ENGINE_DID_NOT_RUN',
+  'FREE_MODEL_KEY_MISSING', 'MODEL_PLAN_UNREADABLE', 'REPORT_SHAPE', 'ENGINE_DID_NOT_RUN', 'ZERO_PUBLISHED',
 ];
 
 /** The stops a run's log names, last word per code wins. Only KNOWN codes, so a stray line never opens a row. Pure. */
