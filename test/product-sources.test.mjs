@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { run } from '../bin/search-loop.mjs';
 import { checkConfig } from '../src/config.mjs';
-import { productBrief } from '../src/product.mjs';
+import { productBrief, productClaims } from '../src/product.mjs';
 import { FIXTURE_CONFIG_RAW } from '../src/fixture.mjs';
 import { site, fakeFetch, distinctChat, NOW } from './harness.mjs';
 
@@ -106,4 +106,17 @@ test('outage: a product source that is gone fails closed; the seed is not publis
     assert.equal(book.pages.filter((p) => p.query === SEED).length, 0, `published with sources answering ${ownStatus}`);
     assert.notEqual(Object.values(ledger(root, 'seeds.json').seeds)[0].status, 'built');
   }
+});
+
+test('a long page: the product-claim answer has room for every sentence (a model that stops at the token budget)', async () => {
+  // A model that honours max_tokens the way the real ones do: about 4 characters a token, then cut off.
+  const lines = Array.from({ length: 30 }, (_, i) => `Example Planner keeps plan number ${i} for the week ahead and shows it each morning.`);
+  const draft = { h1: 'Weekly planning app with no account', direct_answer: lines.join(' '), sections: [], faq: [], facts: [] };
+  const chat = async ({ maxTokens }) => {
+    const full = JSON.stringify({ claims: lines.map((s) => ({ sentence: s, supported: true, why: 'Supported by fact 1 about what Example Planner is and does for founders.' })) }, null, 2);
+    return { ok: true, answer: full.slice(0, maxTokens * 4) };
+  };
+  const r = await productClaims({ ...FIXTURE_CONFIG_RAW, product: PRODUCT }, draft, { chat });
+  assert.equal(r.ok, true, `not read: ${r.notRead}`);
+  assert.deepEqual(r.problems, []);
 });

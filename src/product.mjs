@@ -49,11 +49,16 @@ export const namesProduct = (cfg, text) => [productName(cfg), cfg.site_name, cfg
 
 // Returns {ok:true, problems:[...]} (problems empty = every claim about the product is supported)
 // or {ok:false, notRead:'<reason>'}.
+export const CLAIMS_MAX_TOKENS = 3500;
+
 export async function productClaims(cfg, draft, { chat, fetchImpl }) {
   if (!hasProduct(cfg)) return { ok: true, problems: [] };
   const text = draftText(draft);
   const name = productName(cfg);
-  const r = await chat({ cfg, fetchImpl, maxTokens: 1200, messages: [
+  // v1.20.0: room for the whole list. At 1200 tokens a 650-word page that names the product in
+  // 20+ sentences came back cut off mid-array (4,614 chars from gemini-3.1-flash-lite on an
+  // aplayermode.com seed, 5 Dec 2026), so the check was "not read" and the page never published.
+  const r = await chat({ cfg, fetchImpl, maxTokens: CLAIMS_MAX_TOKENS, messages: [
     { role: 'system', content: 'You check one web page against the facts about one product. Return ONLY JSON.' },
     { role: 'user', content: `Product: ${name}.\nTrue facts about it today:${cfg.product.facts.map((s, i) => `\n${i + 1}. ${s}`).join('')}${cfg.product.lacks?.length ? `\nIt does NOT do or have:${cfg.product.lacks.map((s) => `\n- ${s}`).join('')}` : ''}\n\nPage text:\n${text}\n\nList EVERY sentence in the page text that says or implies something about ${name} itself (what it does, has, keeps, costs, where it runs, who it is for, whether it is out yet). For each, say whether the true facts above support it. A sentence that gives ${name} a feature, platform, price, availability or promise the facts do not state is NOT supported, and so is one the "does NOT" list contradicts. Sentences only about other products or general advice are not listed.\nReturn {"claims":[{"sentence":"...","supported":true|false,"why":"which fact supports it, or what it adds"}]}` },
   ] });
