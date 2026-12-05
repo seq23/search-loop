@@ -19,6 +19,14 @@ export function checkProduct(c) {
   if (!list(c.product?.facts) || !c.product.facts.length || c.product.facts.length > 40) p.push('product.facts: 1-40 plain sentences, each true of the product today (what it is, does, costs, where it runs, whether it is out yet)');
   if (c.product?.name !== undefined && !(typeof c.product.name === 'string' && c.product.name.trim().length >= 2 && c.product.name.length <= 60)) p.push('product.name: the product\'s own name, when it is not site_name');
   if (c.product?.lacks !== undefined && !(list(c.product.lacks) && c.product.lacks.length <= 40)) p.push('product.lacks: up to 40 plain sentences naming what the product does NOT do (so a page never claims it)');
+  // v1.20.0: the product's own public pages that state its facts, so a page can source a fact
+  // about the product (its price, its terms, where it runs) to the page that says it.
+  if (c.product?.sources !== undefined) {
+    const own = [c.base_url, ...(Array.isArray(c.allowed_link_targets) ? c.allowed_link_targets : [])].filter((t) => typeof t === 'string' && t);
+    const ok = Array.isArray(c.product.sources) && c.product.sources.length >= 1 && c.product.sources.length <= 10 && c.product.sources.every((s) => s && typeof s.url === 'string' && /^https:\/\/[^\s]+$/.test(s.url)
+      && own.some((t) => s.url === t || s.url.startsWith(t.replace(/\/$/, '') + '/')) && typeof s.name === 'string' && s.name.trim().length >= 2 && s.name.length <= 80);
+    if (!ok) p.push('product.sources: 1-10 {"url", "name"}, each an https page on the site\'s own domains (base_url or allowed_link_targets) that states the product facts');
+  }
   return p;
 }
 
@@ -27,7 +35,8 @@ export function productBrief(cfg) {
   if (!hasProduct(cfg)) return '';
   const name = productName(cfg);
   const lacks = cfg.product.lacks?.length ? `\nWhat ${name} does NOT do or have (never say or imply it does): ${cfg.product.lacks.map((s) => `\n- ${s}`).join('')}` : '';
-  return `\nWhat ${name} is today. These are the ONLY things the page may say about ${name} (what it does, has, costs, where it runs, whether it is available): ${cfg.product.facts.map((s) => `\n- ${s}`).join('')}${lacks}\nNever add a feature, platform, price or promise for ${name} that is not in that list. When the search asks for something ${name} does not do, say so plainly.`;
+  const sources = cfg.product.sources?.length ? `\nPublic pages that state these facts about ${name}. A fact about ${name} in "facts" cites one of these as its source_url (never a guessed page); each is fetched and must answer: ${cfg.product.sources.map((s) => `\n- ${s.name}: ${s.url}`).join('')}` : '';
+  return `\nWhat ${name} is today. These are the ONLY things the page may say about ${name} (what it does, has, costs, where it runs, whether it is available): ${cfg.product.facts.map((s) => `\n- ${s}`).join('')}${lacks}${sources}\nNever add a feature, platform, price or promise for ${name} that is not in that list. When the search asks for something ${name} does not do, say so plainly.`;
 }
 
 // The page's own words (never the site's header, footer or action line, which come from the config).
