@@ -12,7 +12,9 @@ import { isoWeek } from '../src/util.mjs';
 import { lowest, resolveMode, MODE_RULES } from '../src/mode.mjs';
 import { scoreCandidate, claimedElsewhere } from '../src/find.mjs';
 import { withRelatedLink, withoutRelatedLink } from '../src/render.mjs';
-import { loadRouting } from '../src/llm.mjs';
+import { ENGINE_KIND } from '../src/llm.mjs';
+import { routeFor } from '../src/free-reader.mjs';
+import { PLAN } from './plan-fixture.mjs';
 import { dueCheckpoints } from '../src/check.mjs';
 
 import { site, fakeFetch, goodChat, distinctChat, filler, NOW } from './harness.mjs';
@@ -119,6 +121,15 @@ test('missing model key (no lane has any credential) is a named stop line; CHECK
   const none = async () => ({ ok: false, stop: 'FREE_MODEL_KEY_MISSING', reason: 'OPENROUTER_API_KEY is not set' });
   const r = await run({ root, now: NOW, 'global-mode': 'normal', fetchImpl: fakeFetch(), chat: none });
   assert.match(r.report.notes.join('\n'), /NAMED STOP \[FREE_MODEL_KEY_MISSING\]/);
+  assert.equal(r.report.state, 'stopped');
+});
+
+test('a model plan that cannot be read is a named stop line in BUILD, never a quiet note; CHECK and report still run', async () => {
+  const root = site();
+  const unreadable = async () => ({ ok: false, stop: 'MODEL_PLAN_UNREADABLE', reason: 'MODEL_PLAN_UNREADABLE https://raw.githubusercontent.com/...: HTTP 404' });
+  const r = await run({ root, now: NOW, 'global-mode': 'normal', fetchImpl: fakeFetch(), chat: unreadable });
+  assert.match(r.report.notes.join('\n'), /NAMED STOP \[MODEL_PLAN_UNREADABLE\]/);
+  assert.doesNotMatch(r.report.notes.join('\n'), /FREE_MODEL_RATE_LIMITED/);
   assert.equal(r.report.state, 'stopped');
 });
 
@@ -307,13 +318,12 @@ test('related block insert/remove is idempotent and bounded', () => {
   assert.equal(withoutRelatedLink(withoutRelatedLink(b, '/q/a/'), '/q/b/'), html);
 });
 
-test('free route is $0 only', () => {
-  const r = loadRouting({ root: '.', llm: {} });
-  assert.ok(r.models.length >= 1);
-  assert.ok(r.models.every((m) => m.endsWith(':free')));
-  assert.ok(!r.models.includes('nvidia/nemotron-3-super-120b-a12b:free'), 'dead ids never routed');
-  assert.ok(r.gemini.length >= 1 && r.workers.daily_neuron_cap <= 600, 'Workers AI keeps the 600-neuron daily cap');
-  assert.equal(r.github, undefined, 'GitHub Models (retired 2026-07-30) is not routed');
+test('the engine route is the model plan, kind 4: $0 lanes run, Mac and paid lanes skipped', () => {
+  assert.equal(ENGINE_KIND, '4');
+  const steps = routeFor(PLAN(), ENGINE_KIND);
+  assert.deepEqual(steps.filter((s) => !s.skip).map((s) => s.lane), ['gemini_free', 'openrouter_free']);
+  assert.ok(steps.filter((s) => s.skip).every((s) => ['agy_gemini', 'claude_seat', 'claude_api'].includes(s.lane)));
+  assert.ok(!fs.existsSync(new URL('../config/free-models.json', import.meta.url)), 'the engine keeps no model list of its own');
   assert.equal(MODE_RULES.off.build, false);
 });
 
@@ -454,86 +464,36 @@ test('a model that never answers leaves the search queued (not dropped); BUILD w
   assert.ok(r.did.build.model_failed >= 1);
 });
 
-test('free lanes: Gemini -> OpenRouter -> metered Workers AI, backoff across lanes, $0 only', async () => {
-  const { freeChat, resetLanes, laneState, worstNeurons } = await import('../src/llm.mjs');
-  const cfg = { root: '.', llm: {} };
-  const msgs = [{ role: 'user', content: 'x'.repeat(3000) }];
+test('freeChat goes through the plan reader: answer, rate-limited stop, unreadable plan, paid cost, dead endpoint', async () => {
+  const { freeChat, resetLanes, laneState } = await import('../src/llm.mjs');
+  const { PaidCostError } = await import('../src/free-reader.mjs');
+  const msgs = [{ role: 'user', content: 'TEST' }];
   const J = (status, body, h = {}) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...h } });
-  const env = (o) => { for (const k of ['GEMINI_API_KEY', 'CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_WORKERS_AI_TOKEN']) { if (o[k] === undefined) delete process.env[k]; else process.env[k] = o[k]; } };
   const noSleep = async () => {};
-
-  // 1. Gemini answers first; the retired GitHub Models endpoint is never asked.
-  resetLanes(); env({ GEMINI_API_KEY: 'g' });
-  const asked1 = [];
-  let r = await freeChat({ cfg, messages: msgs, apiKey: 'k', sleepImpl: noSleep, fetchImpl: async (u) => { asked1.push(String(u)); return String(u).includes('generativelanguage') ? J(200, { choices: [{ message: { content: 'gemini answer' } }] }) : J(500, {}); } });
-  assert.equal(r.ok, true); assert.match(r.model, /^gemini:/);
-  assert.equal(asked1.filter((u) => u.includes('models.github.ai')).length, 0, 'GitHub Models (retired 2026-07-30) is not a lane');
-
-  // 2. Gemini daily 429 on both models -> OpenRouter daily quota -> Workers AI within its metered share.
-  //    Usage is read with CLOUDFLARE_API_TOKEN; the model runs with CLOUDFLARE_WORKERS_AI_TOKEN
-  //    (a Workers-AI-only token cannot read analytics), thinking off, OpenAI-shaped answer read.
-  resetLanes(); env({ GEMINI_API_KEY: 'g', CLOUDFLARE_ACCOUNT_ID: 'a', CLOUDFLARE_API_TOKEN: 'c', CLOUDFLARE_WORKERS_AI_TOKEN: 'ai' });
-  const calls = []; const auth = {}; let runBody = null;
-  r = await freeChat({ cfg, messages: msgs, apiKey: 'k', sleepImpl: noSleep, fetchImpl: async (u, init) => {
-    const s = String(u); calls.push(s);
-    if (s.endsWith('/graphql')) auth.graphql = init.headers.authorization;
-    if (s.includes('/ai/run/')) { auth.run = init.headers.authorization; runBody = JSON.parse(init.body); return J(200, { result: { choices: [{ message: { content: 'workers answer' } }] } }); }
-    if (s.includes('generativelanguage')) return J(429, [{ error: { message: 'Quota exceeded: GenerateRequestsPerDayPerProjectPerModel-FreeTier' } }]);
-    if (s.includes('openrouter.ai')) return J(429, { error: { message: 'Rate limit exceeded: free-models-per-day' } });
-    if (s.endsWith('/graphql')) return J(200, { data: { viewer: { accounts: [{ aiInferenceAdaptiveGroups: [{ sum: { totalNeurons: 100 }, dimensions: { modelId: '@cf/google/gemma-4-26b-a4b-it' } }, { sum: { totalNeurons: 5000 }, dimensions: { modelId: '@cf/mistralai/mistral-small-3.1-24b-instruct' } }] }] } } });
-    if (s.includes('/ai/run/')) return J(200, { result: { response: 'workers answer' } });
-    return J(500, {});
-  } });
-  assert.equal(r.ok, true); assert.match(r.model, /^workers:/); assert.equal(r.answer, 'workers answer');
-  assert.equal(auth.graphql, 'Bearer c', 'usage read with CLOUDFLARE_API_TOKEN');
-  assert.equal(auth.run, 'Bearer ai', 'model run with CLOUDFLARE_WORKERS_AI_TOKEN');
-  assert.equal(runBody.chat_template_kwargs?.enable_thinking, false, 'thinking off: the output budget is the answer');
-  assert.match(laneState.closed.gemini, /daily quota/);
-  assert.match(laneState.closed.openrouter, /free-models-per-day/);
-  assert.equal(calls.filter((c) => c.includes('openrouter.ai')).length, 1, 'a used-up daily quota closes the lane at once');
-
-  // 2b. A withdrawn Workers AI model closes the lane for the run (one request, not one per page).
-  resetLanes(); env({ CLOUDFLARE_ACCOUNT_ID: 'a', CLOUDFLARE_API_TOKEN: 'c' });
-  let runs = 0;
-  const gone = async (u) => { const s = String(u); if (s.includes('/ai/run/')) { runs++; return J(400, { success: false, errors: [{ code: 5018, message: 'AiError: Ai: This account is not allowed to access @cf/google/gemma-3-12b-it.' }] }); } return s.endsWith('/graphql') ? J(200, { data: { viewer: { accounts: [{ aiInferenceAdaptiveGroups: [] }] } } }) : J(500, {}); };
-  r = await freeChat({ cfg, messages: msgs, apiKey: undefined, sleepImpl: noSleep, fetchImpl: gone });
-  r = await freeChat({ cfg, messages: msgs, apiKey: undefined, sleepImpl: noSleep, fetchImpl: gone });
-  assert.equal(runs, 1); assert.match(laneState.closed.workers, /not allowed to access/);
-
-  // 3. Workers AI fails CLOSED when today's usage cannot be read, and when the share is used.
-  resetLanes(); env({ CLOUDFLARE_ACCOUNT_ID: 'a', CLOUDFLARE_API_TOKEN: 'c' });
-  let ran = 0;
-  r = await freeChat({ cfg, messages: msgs, apiKey: undefined, sleepImpl: noSleep, fetchImpl: async (u) => { if (String(u).includes('/ai/run/')) ran++; return String(u).endsWith('/graphql') ? J(200, { errors: [{ message: 'not authorized' }] }) : J(500, {}); } });
-  assert.equal(r.ok, false); assert.equal(ran, 0, 'no Workers AI call without a usage reading'); assert.match(laneState.closed.workers, /fails closed/);
+  const env = { GEMINI_API_KEY: 'g' };
+  // 1. Gemini answers first, on the plan's model.
   resetLanes();
-  r = await freeChat({ cfg, messages: msgs, apiKey: undefined, sleepImpl: noSleep, fetchImpl: async (u) => { if (String(u).includes('/ai/run/')) ran++; return J(200, { data: { viewer: { accounts: [{ aiInferenceAdaptiveGroups: [{ sum: { totalNeurons: 590 }, dimensions: { modelId: '@cf/google/gemma-4-26b-a4b-it' } }] }] } } }); } });
-  assert.equal(ran, 0, 'share used -> no call'); assert.match(laneState.closed.workers, /share/);
-  assert.ok(worstNeurons({ neurons_per_m_input: 31400, neurons_per_m_output: 50600 }, msgs, 3500) > 177);
-
-  // 4. Per-minute 429 everywhere -> back off, then succeed on the next round.
-  resetLanes(); env({ GEMINI_API_KEY: 'g' });
-  let n = 0; const waits = [];
-  r = await freeChat({ cfg, messages: msgs, apiKey: 'k', sleepImpl: async (ms) => waits.push(ms), fetchImpl: async (u) => { if (String(u).includes('generativelanguage')) { n++; return n <= loadRouting(cfg).gemini.length ? J(429, {}, { 'retry-after': '20' }) : J(200, { choices: [{ message: { content: 'after backoff' } }] }); } return J(429, {}, { 'retry-after': '20' }); } });
-  assert.equal(r.ok, true); assert.ok(waits.length >= 1, 'backed off before retrying');
-
-  // 5. Every lane out -> NO_FREE_MODEL, rate-limited (BUILD drops to slow and requeues).
-  resetLanes(); env({ GEMINI_API_KEY: 'g' });
-  r = await freeChat({ cfg, messages: msgs, apiKey: 'k', sleepImpl: noSleep, fetchImpl: async () => J(429, { error: { message: 'free-models-per-day' } }, { 'retry-after': '90000' }) });
+  let r = await freeChat({ plan: PLAN(), env, messages: msgs, apiKey: 'k', sleepImpl: noSleep, fetchImpl: async (u) => (String(u).includes('generativelanguage') ? J(200, { choices: [{ message: { content: 'gemini answer' } }] }) : J(500, {})) });
+  assert.equal(r.ok, true); assert.equal(r.model, 'gemini_free:gem-a'); assert.equal(r.answer, 'gemini answer');
+  // 2. Every lane out for the day -> NO_FREE_MODEL, rate-limited (BUILD drops to slow and requeues).
+  resetLanes();
+  r = await freeChat({ plan: PLAN(), env, messages: msgs, apiKey: 'k', sleepImpl: noSleep, fetchImpl: async () => J(429, { error: { message: 'free-models-per-day' } }, { 'retry-after': '90000' }) });
   assert.equal(r.ok, false); assert.equal(r.stop, 'NO_FREE_MODEL'); assert.equal(r.rateLimited, true);
-
-  // 6. A non-zero cost fails loud.
-  resetLanes(); env({});
-  await assert.rejects(freeChat({ cfg, messages: msgs, apiKey: 'k', sleepImpl: noSleep, fetchImpl: async () => J(200, { usage: { cost: 0.01 }, choices: [{ message: { content: 'x' } }] }) }), /FAIL_LOUD/);
-
-  // 7. A dead endpoint answering HTTP 200 text/plain "OK" (what models.github.ai does since its
-  //    retirement) closes that lane after ONE request, and the next lane answers.
-  resetLanes(); env({ GEMINI_API_KEY: 'g' });
-  const asked7 = [];
-  r = await freeChat({ cfg, messages: msgs, apiKey: 'k', sleepImpl: noSleep, fetchImpl: async (u) => { asked7.push(String(u)); return String(u).includes('generativelanguage') ? new Response('OK\r\n', { status: 200, headers: { 'content-type': 'text/plain' } }) : J(200, { choices: [{ message: { content: 'openrouter answer' } }] }); } });
-  assert.equal(r.ok, true); assert.ok(!/^gemini:/.test(r.model), `answered by ${r.model}`);
-  assert.equal(asked7.filter((u) => u.includes('generativelanguage')).length, 1, 'a non-JSON 200 closes the lane after one request');
-  assert.match(laneState.closed.gemini, /HTTP 200 with no JSON \(text\/plain "OK/);
-  env({});
+  // 3. A plan that cannot be read is a named stop, never a default list.
+  resetLanes();
+  r = await freeChat({ plan: { version: 2 }, env, messages: msgs, apiKey: 'k', sleepImpl: noSleep, fetchImpl: async () => J(200, { choices: [{ message: { content: 'x' } }] }) });
+  assert.equal(r.stop, 'MODEL_PLAN_UNREADABLE');
+  // 4. A non-zero cost fails loud.
+  resetLanes();
+  await assert.rejects(freeChat({ plan: PLAN(), env: {}, messages: msgs, apiKey: 'k', sleepImpl: noSleep, fetchImpl: async () => J(200, { usage: { cost: 0.01 }, choices: [{ message: { content: 'x' } }] }) }), PaidCostError);
+  // 5. A dead endpoint answering HTTP 200 text/plain "OK" closes that lane after ONE request, and the next lane answers.
+  resetLanes();
+  const asked = [];
+  r = await freeChat({ plan: PLAN(), env, messages: msgs, apiKey: 'k', sleepImpl: noSleep, fetchImpl: async (u) => { asked.push(String(u)); return String(u).includes('generativelanguage') ? new Response('OK\r\n', { status: 200, headers: { 'content-type': 'text/plain' } }) : J(200, { choices: [{ message: { content: 'openrouter answer' } }] }); } });
+  assert.equal(r.ok, true); assert.match(r.model, /^openrouter_free:/);
+  assert.equal(asked.filter((u) => u.includes('generativelanguage')).length, 1);
+  assert.match(laneState.closed.gemini_free, /HTTP 200 with no JSON \(text\/plain "OK/);
+  resetLanes();
 });
 
 test('stagger spreads sites across 0-39 minutes, deterministically', async () => {
@@ -545,7 +505,7 @@ test('stagger spreads sites across 0-39 minutes, deterministically', async () =>
 });
 
 test('a free model that never answers cannot hang the run: request timeout, call budget, run budget', { timeout: 10000 }, async () => {
-  const { freeChat, resetLanes, laneState, loadRouting } = await import('../src/llm.mjs');
+  const { freeChat, resetLanes, laneState } = await import('../src/llm.mjs');
   const { runClock, startClock } = await import('../src/util.mjs');
   const cfg = { root: process.cwd() };
   const msgs = [{ role: 'user', content: 'x' }];
@@ -556,24 +516,23 @@ test('a free model that never answers cannot hang the run: request timeout, call
   try {
     resetLanes(); startClock({});
     const t0 = Date.now();
-    let r = await freeChat({ cfg, messages: msgs, apiKey: 'k', fetchImpl: hang, sleepImpl: async () => {}, timeoutMs: 100, callMs: 250 });
+    let r = await freeChat({ plan: PLAN(), cfg, messages: msgs, apiKey: 'k', fetchImpl: hang, sleepImpl: async () => {}, timeoutMs: 100, callMs: 150 });
     assert.equal(r.ok, false);
     assert.equal(r.stop, 'NO_FREE_MODEL');
-    const route = loadRouting(cfg);
-    assert.ok(asked.length < route.gemini.length + route.models.length, `the call budget stopped the chain (${asked.length} models asked)`);
+    assert.ok(asked.length < PLAN().models.gemini_free.length + PLAN().models.openrouter_free.length, `the call budget stopped the chain (${asked.length} models asked)`);
     assert.ok(Date.now() - t0 < 1000, `freeChat returned in ${Date.now() - t0}ms`);
     assert.ok(Object.keys(laneState.slow).length >= 1, 'a model that timed out is marked slow');
     assert.match(r.reason, /timed out/);
     // The slow models are skipped for the rest of the run: the next call does not re-wait on them.
     const slowBefore = Object.keys(laneState.slow).map((k) => k.split(':').slice(1).join(':'));
     const askedBefore = asked.length;
-    r = await freeChat({ cfg, messages: msgs, apiKey: 'k', fetchImpl: hang, sleepImpl: async () => {}, timeoutMs: 100, callMs: 250 });
+    r = await freeChat({ plan: PLAN(), cfg, messages: msgs, apiKey: 'k', fetchImpl: hang, sleepImpl: async () => {}, timeoutMs: 100, callMs: 250 });
     const again = asked.slice(askedBefore).filter((m) => slowBefore.includes(m));
     assert.deepEqual(again, [], `a model that used its full timeout is not asked again in the run: ${again.join(', ')}`);
     // Past the run's soft budget no model call starts at all.
     resetLanes(); runClock.softAt = Date.now() - 1;
     const n = calls;
-    r = await freeChat({ cfg, messages: msgs, apiKey: 'k', fetchImpl: hang, timeoutMs: 50, callMs: 400 });
+    r = await freeChat({ plan: PLAN(), cfg, messages: msgs, apiKey: 'k', fetchImpl: hang, timeoutMs: 50, callMs: 400 });
     assert.equal(r.stop, 'MODEL_TIME_BUDGET');
     assert.equal(calls, n, 'no request after the budget');
   } finally { delete process.env.GEMINI_API_KEY; startClock({}); resetLanes(); }
@@ -676,7 +635,7 @@ test('a model cut short by the call deadline is not skipped for the run; a full 
   process.env.GEMINI_API_KEY = 'gm';
   try {
     resetLanes(); startClock({});
-    const r = await freeChat({ cfg, messages: msgs, apiKey: 'k', fetchImpl: hang, sleepImpl: async () => {}, timeoutMs: 100, callMs: 250 });
+    const r = await freeChat({ plan: PLAN(), cfg, messages: msgs, apiKey: 'k', fetchImpl: hang, sleepImpl: async () => {}, timeoutMs: 100, callMs: 250 });
     assert.equal(r.stop, 'NO_FREE_MODEL');
     const slow = Object.keys(laneState.slow).sort();
     // Read from the attempts, not from how many models a slow runner fits in 250 ms: main run

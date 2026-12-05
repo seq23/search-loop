@@ -360,7 +360,7 @@ export async function build(cfg, { mode, rules, now = new Date(), fetchImpl = fe
       const r = await chat({ cfg, messages: draftPrompt(cfg, target, related, problems || seed), fetchImpl });
       if (!r.ok) {
         if (r.stop === 'MODEL_TIME_BUDGET') { result.model_failed = (result.model_failed || 0) + 1; notes.push(`NAMED NOTE [RUN_TIME_BUDGET] ${r.reason}`); return finish(); }
-        if (r.stop === 'FREE_MODEL_KEY_MISSING' || r.stop === 'FREE_MODEL_KEY_REFUSED') { notes.push(`NAMED STOP [${r.stop}] ${r.reason}; BUILD wrote nothing, CHECK and the report still run`); result.stopped = r.stop; return finish(); }
+        if (['FREE_MODEL_KEY_MISSING', 'FREE_MODEL_KEY_REFUSED', 'MODEL_PLAN_UNREADABLE', 'UNKNOWN_KIND'].includes(r.stop)) { notes.push(`NAMED STOP [${r.stop}] ${r.reason}; BUILD wrote nothing, CHECK and the report still run`); result.stopped = r.stop; return finish(); }
         failsInRow++;
         if (r.rateLimited || r.stop === 'NO_FREE_MODEL') {
           result.lanes_out = String(r.reason).slice(0, 400);

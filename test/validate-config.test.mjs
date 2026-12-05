@@ -1,6 +1,6 @@
-// validate-config checks the model routing file too (v1.12.0), with no network:
-// peace-be-still's first routing file (paid_fallback, unpriced `models`) passed the
-// old config-only check and then failed every scheduled run with FAIL_LOUD.
+// validate-config with no network (v1.18.0): the model route is the model plan (boss-os
+// chains.json, read at run time by src/free-reader.mjs), never a site file. A site's old
+// llm.routing_file, whatever its shape, is ignored and the note says to delete it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -12,32 +12,25 @@ const CLI = path.resolve('bin/search-loop.mjs');
 function site(routing) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sl-validate-'));
   const cfg = JSON.parse(fs.readFileSync('examples/search-loop.config.json', 'utf8'));
-  cfg.llm = { routing_file: 'config/llm_routing.json' };
+  if (routing !== undefined) cfg.llm = { routing_file: 'config/llm_routing.json' }; else delete cfg.llm;
   fs.writeFileSync(path.join(dir, 'search-loop.config.json'), JSON.stringify(cfg));
   fs.mkdirSync(path.join(dir, 'config'));
   if (routing) fs.writeFileSync(path.join(dir, 'config/llm_routing.json'), JSON.stringify(routing));
   return dir;
 }
 const run = (dir) => spawnSync(process.execPath, [CLI, 'validate-config', '--root', dir], { encoding: 'utf8', env: { ...process.env, OPENROUTER_API_KEY: '' } });
-const good = { policy: { max_cost_usd: 0, fallback_to_paid: false }, free_models: [{ id: 'a/b:free', pricing: { prompt: '0', completion: '0' } }] };
 
-test('validate-config passes a $0 routing file', () => {
-  const r = run(site(good));
+test('validate-config passes a site with no routing file: the plan is the route', () => {
+  const r = run(site(undefined));
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /config OK/);
+  assert.match(r.stdout, /config OK \(the model route is the plan/);
+  assert.doesNotMatch(r.stdout, /routing_file/);
 });
 
-test('validate-config fails the old peace-be-still routing shape with the run\'s FAIL_LOUD message', () => {
-  const r = run(site({ policy: { max_cost_usd: 0, paid_fallback: false }, models: [{ id: 'a/b:free' }] }));
-  assert.equal(r.status, 1);
-  assert.match(r.stderr, /NAMED STOP \[CONFIG_INVALID\] FAIL_LOUD .*policy\.fallback_to_paid must be false/);
-});
-
-test('validate-config fails an unpriced model and a missing routing file', () => {
-  const r = run(site({ policy: good.policy, free_models: [{ id: 'a/b:free' }] }));
-  assert.equal(r.status, 1);
-  assert.match(r.stderr, /every model must be priced \$0\/\$0/);
-  const m = run(site(null));
-  assert.equal(m.status, 1);
-  assert.match(m.stderr, /CONFIG_INVALID.*llm_routing\.json/);
+test('a site routing file is ignored and named for deletion, never read (even a broken or missing one)', () => {
+  for (const routing of [{ policy: { max_cost_usd: 0, paid_fallback: false }, models: [{ id: 'a/b:free' }] }, null]) {
+    const r = run(site(routing));
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /llm\.routing_file \(config\/llm_routing\.json\) is ignored since v1\.18\.0/);
+  }
 });

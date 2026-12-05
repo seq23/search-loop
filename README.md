@@ -32,17 +32,27 @@ Her search-readiness checklist (boss-os `src/shared/boss/searchReadiness/checkli
 
 **Problems vs notes** (her ruling, 2 Nov 2026: no petty validation). Before the gate, `render.mjs` fits the title (site name stripped from the lead and added once, a short lead falls back to the H1, a long one is cut at a word boundary to 65) and cuts the meta description to 160. Then only these **block**: anything invented (statistics, reviews, credentials, named people), health claims, link targets, unsourced fact lines, missing structure (H1, FAQPage, social tags, alt text, visible date, the action), leaked placeholders (`lorem ipsum`, `{{`, `[insert`, `as an AI`), near-duplicates, and a length floor missed by more than 25% (`FLOOR_SHARE` 0.75 in `gate.mjs`: title under 23 chars, meta under 90, answer under 30 words, FAQ under 3 questions, FAQ answer under 30 words, page under 450 words). Everything else is a **note** that never drops a page: over any length limit, under a floor by less than 25%, search-first title, site name once, the "X is …" answer, weak anchor text. No word list judges whether copy reads as machine-written: the model reviewer does that in context (v1.15.0). Notes are kept on the page in `pages.json` (`gate_notes`) and counted in the run notes. A failed draft gets two fix attempts (three tries in all), then it is dropped — never published thin. A drop whose every problem is fixable (a length floor, too few working sources, a malformed or missing model answer) is retried after 3 days, starting from last time's problems; after 3 drops of the same search, and for every other drop (off-audience, invented content, same intent), the wait is 28 days. A drop under an older `GATE_VERSION` is retried at once. On an English site (`language`, default `en`), a search clearly in another language is skipped, never queued (`skipped_language`). Links are checked in the page's `<main>` only (the site's own header/footer chrome never fails a draft), and hrefs are compared decoded (`&amp;` → `&`).
 
-## The free model lanes ($0 only)
+## The free model lanes ($0 only): the model plan, kind 4
 
-Every site shares the same free capacity, so the engine spreads the load over three lanes and never pays:
+The engine keeps no model list of its own (v1.18.0). Every model call goes through the one free reader,
+[`src/free-reader.mjs`](src/free-reader.mjs), which fetches the model plan (boss-os
+[`src/shared/models/chains.json`](https://github.com/seq23/boss-os/blob/main/src/shared/models/chains.json), her yes
+4 Dec 2026) from boss-os main at run time and walks **kind 4, public writing in bulk**, first lane to last. A plan that
+cannot be read is `NAMED STOP [MODEL_PLAN_UNREADABLE]`: nothing is generated, there is no default list.
 
-| Order | Lane | Credential | How it stays $0 | When it closes for the run |
+| Plan lane | Runs here? | Credential | How it stays $0 | When it closes for the run |
 |---|---|---|---|---|
-| 1 | **Gemini API free tier** (`gemini-3.5-flash-lite`, `gemini-3.1-flash-lite`, `gemini-3-flash-preview`, `gemini-2.5-flash`; each model has its own free daily quota; a model answering 404/400 is skipped for the run) | `GEMINI_API_KEY` (caller passes it in `secrets:`) | key from a Google AI Studio project with **no billing account** — the free tier cannot be charged | key refused; a model's daily quota closes that model, both → lane closed |
-| 2 | **OpenRouter `:free`** (site roster + engine roster, dead ids excluded) | `OPENROUTER_API_KEY` | only `:free` models priced 0/0; a non-zero `usage.cost` fails loud | key refused, `free-models-per-day` used up |
-| 3 | **Cloudflare Workers AI** (`@cf/google/gemma-4-26b-a4b-it`, thinking off) | `CLOUDFLARE_ACCOUNT_ID` + `CLOUDFLARE_API_TOKEN` (reads today's usage: Account Analytics) + `CLOUDFLARE_WORKERS_AI_TOKEN` (runs the model; falls back to `CLOUDFLARE_API_TOKEN`) | metered: reads today's usage from Cloudflare analytics before every call; stops at 600 neurons/day of its own model and when the whole account passes 9,000 of the free 10,000 (studios hold 8,500); **fails closed** if usage cannot be read | share used, usage unreadable |
+| `gemini_free` (the plan's `models.gemini_free`) | yes | any key named in the plan's `geminiKeyPool` (e.g. `GEMINI_API_KEY`); each read starts on the next key | Google AI Studio free tier (no-billing project) | every key refused, or every key's daily quota used; a key answering 429 cools for the plan's `cooldownMinutes` |
+| `openrouter_free` (the plan's `models.openrouter_free`) | yes | `OPENROUTER_API_KEY` | `:free` slugs only, `max_price` 0; a non-zero `usage.cost` or an answer from a model off the plan throws `PaidCostError` | key refused, `free-models-per-day` |
+| `agy_*`, `codex_seat` | no, skipped by name | — | Mac-only lanes | — |
+| `claude_seat`, `claude_api` | no, skipped by name | — | her seat is never used by a site script; the capped API's ledger needs the Boss OS owner session | — |
 
-- GitHub Models was retired by GitHub on 30 Jul 2026 and is no longer a lane (v1.2.2). Any lane whose endpoint answers HTTP 200 without JSON is closed for the run.
+- Other repos call the same reader: `import { freeRead } from 'search-loop/free-reader'` (kinds 3 and 4; kind 3 also
+  runs `workers_ai_cf2` and `workers_ai_main`, the latter only inside the main account's free daily allowance, read
+  live before every call and closed when it cannot be read), or `node bin/free-read.mjs --stdin` from any language.
+  `node bin/free-read.mjs --check --kind 4 [--ping]` proves the plan reads and every OpenRouter model it names is still
+  listed at $0 (`npm run check` runs it, so CI does); `--ping` makes one marked TEST read.
+- Any lane whose endpoint answers HTTP 200 without JSON is closed for the run.
 - Per-minute 429s back off (up to 3 rounds, ≤ 6 minutes of waiting) and retry across lanes before giving up.
 - **Time limits (never a hang):** each model request 90 s (OpenRouter is asked with reasoning off: thinking models given `effort: low, exclude` spent the whole token budget on hidden reasoning and timed out, measured 2 Nov 2026); each model call (all lanes, models and backoff) 4 min; a model that times out is skipped for the rest of the run. Every other request (sources, Search Console, Cloudflare, IndexNow, autocomplete) has a timeout and at most one retry. The run has a **soft budget** of 35 min after the stagger (`SEARCH_LOOP_SOFT_MINUTES`): nothing new starts after it, the run writes its report and commits what it has (`NAMED NOTE [RUN_TIME_BUDGET]`, searches stay queued). A **watchdog** at 55 min (`SEARCH_LOOP_HARD_MINUTES`) ends a stuck run with `NAMED STOP [RUN_HUNG]` naming the stage; the job itself times out at 100 min. `progress +Nm <stage>` lines show where time goes.
 - When every lane is out: the run drops to `slow` for the day (`NAMED NOTE [FREE_MODEL_RATE_LIMITED]`), the search stays queued for the next run (never dropped), and the report names each closed lane. If BUILD then published nothing, the run writes **`NAMED NOTE [NO_FREE_MODEL]`** (job summary and the weekly report's notes; exit 0, because the next run retries the queued searches — never a red run) and counts the streak in `runs.json` (`no_free_model`); the note names it ("run N in a row since …"). Any run whose lanes answer ends the streak. Only a site with no model credential at all and nothing else done exits red (`NAMED STOP [FREE_MODEL_KEY]`, exit 3): retrying cannot fix a missing key.
@@ -178,7 +188,7 @@ The week report says: `published`, `held_by_cap`, `redirected` (with the existin
 | `competition` | no | `lanes` `{can_be_one: 2, striking: 1}`, `top10` `{provider: brave\|none, daily_budget: 15, monthly_budget: 50}` (can lower, never raise past the fleet ceiling), `min_can_be_one` 15 |
 | `find` | no | `gsc_position_min` 8, `gsc_position_max` 30, `max_autocomplete_calls` 80, `max_targets` 200, `exclude_words[]`, `priority_topics` 0 (how many of the first `topics` are the site's priority searches: asked, screened and built before any other, v1.11.0) |
 | `gsc` | no | `site_url` or `site_url_env` (default env `GSC_SITE_URL`) |
-| `llm.routing_file` | no | the site's own $0 routing file (OpenRouter `:free` models); default [`config/free-models.json`](config/free-models.json) |
+| `llm.routing_file` | no | ignored since v1.18.0 (validate-config names it for deletion): the model plan decides every model |
 | `indexnow` | no | `{key, key_location}` — the key the site already serves |
 | `analytics` | no | `ai_referrals` / `ai_bot_hits`: `cloudflare` (+ `zone`) or `none`. v1.5.1: bot reads by user agent work on every plan; on a free zone (no referrer field) visits come from Cloudflare Web Analytics when its beacon is on the site, else "not read" with the reason. The token needs Account + Zone Analytics:Read |
 | `conversions.source` | no | `none` → the report says `not read` |
@@ -217,7 +227,7 @@ jobs:
 
 Optional inputs: `setup_command` (e.g. `npm ci --ignore-scripts`), `post_build_command` (the site's own finishing step: header, styles, sitemaps — runs after any run that wrote, rewrote or removed a site file, new page or not: the engine's `pages_written` output counts the files outside its ledger that changed, read from git, and `unknown` (with `NAMED NOTE [PAGES_WRITTEN_UNREAD]`) also runs it; if it fails, the run is red with `NAMED STOP [POST_BUILD_FAILED]` and nothing is committed. Since v1.17.2; before, it ran only when a new page was published, and porchandparty901.com shipped three strengthened pages with no header or styles. A caller that pins the workflow to a commit needs that pin moved to get it), `commit_command` (the site's own commit helper), `node_options`, `stage`, `config`. Only the default branch publishes; a run on any other branch is a **proof run** (builds, gates, reports, uploads the pages as `search-loop-pages`, commits nothing). Add `.search-loop-engine/` and `.search-loop-run.log` to the site's `.gitignore`.
 
-**Check the config on every pull request** (v1.12.0). `stage: validate` runs only `validate-config`: the config checks and the model-routing checks the run itself makes (`llm.routing_file` or the engine's, `FAIL_LOUD` on a policy or pricing break), no network, no model call. Add to the caller:
+**Check the config on every pull request** (v1.12.0). `stage: validate` runs only `validate-config`: the config checks (the model route is the plan, read at run time; an old `llm.routing_file` is named for deletion), no network, no model call. Add to the caller:
 
 ```yaml
 on:

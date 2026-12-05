@@ -1,6 +1,6 @@
 {
   "name": "search-loop",
-  "version": "1.17.4",
+  "version": "1.18.0",
   "description": "One shared search growth engine for every selling site: find easy searches, publish a page a search, check at 2/4/8 weeks, strengthen, undo or merge, report weekly.",
   "type": "module",
   "license": "MIT",
@@ -9,12 +9,18 @@
     "node": ">=22"
   },
   "bin": {
-    "search-loop": "bin/search-loop.mjs"
+    "search-loop": "bin/search-loop.mjs",
+    "free-read": "bin/free-read.mjs"
+  },
+  "exports": {
+    "./free-reader": "./src/free-reader.mjs",
+    "./package.json": "./package.json"
   },
   "scripts": {
     "test": "node --test test/*.test.mjs",
     "self-test": "node bin/search-loop.mjs --self-test",
     "validate": "node validators/validate.mjs && node validators/validate.mjs --self-test",
-    "check": "npm run validate && npm test && npm run self-test"
+    "check": "npm run validate && npm test && npm run self-test && npm run plan-check",
+    "plan-check": "node bin/free-read.mjs --check --kind 4"
   }
 }

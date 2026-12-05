@@ -37,3 +37,8 @@ test('with a token every post goes to the one intake with the bearer header', as
   assert.ok(seen.every((s) => s.url === 'https://boss.sequoiataylor.com/api/boss/open-loops/intake' && s.auth === 'Bearer t'));
   assert.deepEqual(seen.map((s) => [s.body.stop, Boolean(s.body.cleared)]), [['A', false], ['B', true]]);
 });
+
+test('an unreadable model plan opens a row: MODEL_PLAN_UNREADABLE is a known stop', () => {
+  const s = stopsInLog('note: NAMED STOP [MODEL_PLAN_UNREADABLE] https://raw.githubusercontent.com/seq23/boss-os/main/src/shared/models/chains.json: HTTP 404\n');
+  assert.deepEqual(s.map((x) => x.code), ['MODEL_PLAN_UNREADABLE']);
+});

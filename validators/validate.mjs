@@ -19,7 +19,7 @@ export function sources() {
     modeSync: read('.github/workflows/mode-sync.yml'),
     modeFile: read('control/mode.json'),
     readme: read('README.md'),
-    routing: read('config/free-models.json'),
+    reader: read('src/free-reader.mjs'),
     example: read('examples/search-loop.config.json'),
     referrers: read('config/ai_referrers.json'),
     files: listFiles(),
@@ -84,10 +84,12 @@ export function check(s) {
   for (const k of [...Object.keys(DEFAULTS), 'schema', 'site', 'base_url', 'site_name', 'site_words', 'audience', 'voice', 'topics', 'action', 'allowed_link_targets', 'output', 'template', 'publisher', 'indexnow', 'gsc']) {
     if (!new RegExp('`' + k + '[`.\\[]').test(s.readme)) p.push(`README does not document config key ${k}`);
   }
-  // 5. $0 routing.
-  const r = JSON.parse(s.routing); examined++;
-  if (r.policy?.max_cost_usd !== 0 || r.policy?.fallback_to_paid !== false) p.push('config/free-models.json must be max_cost_usd 0 and fallback_to_paid false');
-  if (!(r.free_models || []).length || r.free_models.some((m) => String(m.pricing?.prompt) !== '0' || String(m.pricing?.completion) !== '0' || !String(m.id).endsWith(':free'))) p.push('every routed model must be :free and priced 0/0');
+  // 5. $0 routing, from the one model plan (boss-os chains.json), never a list of our own.
+  examined++;
+  if (!s.reader.includes("PLAN_URL = 'https://raw.githubusercontent.com/seq23/boss-os/main/src/shared/models/chains.json'")) p.push('src/free-reader.mjs does not read the plan from boss-os main');
+  if (!s.reader.includes('provider: { max_price: { prompt: 0, completion: 0 }')) p.push('src/free-reader.mjs lost the OpenRouter max_price 0 guard');
+  if (!/Number\(cost\) !== 0\) throw new PaidCostError/.test(s.reader)) p.push('src/free-reader.mjs does not throw PaidCostError on a reported cost');
+  for (const f of s.files) if (/(^|\/)(free-models|llm_routing)\.json$/.test(f.path)) p.push(`${f.path}: a model list of our own (the plan in boss-os chains.json is the only one)`);
   // 6. Example config is valid.
   examined++;
   const ex = checkConfig(JSON.parse(s.example));
@@ -130,8 +132,10 @@ function selfTest() {
     ['mode file unknown mode', mut('modeFile', '"mode": "normal"', '"mode": "turbo"')],
     ['README loses switch command', mut('readme', 'gh variable set SEARCH_LOOP_MODE --body slow -R seq23/search-loop', 'gh variable set X')],
     ['README loses a config key', mut('readme', '| `shares_audience_with[]` |', '| shares |')],
-    ['paid model routed', mut('routing', '"completion": "0"', '"completion": "0.000001"')],
-    ['paid fallback on', mut('routing', '"fallback_to_paid": false', '"fallback_to_paid": true')],
+    ['max_price guard removed', mut('reader', 'provider: { max_price: { prompt: 0, completion: 0 }, allow_fallbacks: true }', 'provider: { allow_fallbacks: true }')],
+    ['reported cost not thrown', mut('reader', 'Number(cost) !== 0) throw new PaidCostError', 'Number(cost) !== 0) console.warn')],
+    ['plan read from a copy', mut('reader', 'seq23/boss-os/main/src/shared/models/chains.json', 'seq23/search-loop/main/config/chains.json')],
+    ['own model list back', () => check({ ...real, files: [...real.files, { path: 'config/free-models.json', text: '{}' }] })],
     ['example config broken', mut('example', '"site_name": "Spry Executive OS",', '')],
     ['referrer list keeps paths', mut('referrers', '"chatgpt.com":', '"chatgpt.com/c/":')],
     ['token leaked', () => check({ ...real, files: [...real.files, { path: 'x.mjs', text: `const k = "${'sk-or-' + 'v1-'}0123456789abcdef0123456789abcdef";` }] })],
