@@ -39,9 +39,10 @@ const COMMENT_LINE = /^\s*(?:\/\/|#(?!!)|\/\*|\*|<!--|--\s)/;
 // What counts as a hit. Model ids are matched in code and config; a quote or separator must sit before the
 // short o-series ids so a variable named o1 is never a hit.
 export const PATTERNS = [
-  ['model', /\bclaude-(?:\d|instant|opus|sonnet|haiku)[\w.:@-]*/g],
+  ['model', /\bclaude-(?:\d(?![\d])|instant|opus|sonnet|haiku)[\w.:@-]*/g],
   ['model', /\bgpt-(?:\d|oss|image|realtime|audio)[\w.:-]*/g],
-  ['model', /(?<=["'`\s=:/])o[134](?:-(?:mini|pro|preview|deep-research)(?:-[\w.-]+)?|-\d{4}-\d{2}-\d{2})?(?=["'`])/g],
+  ['model', /(?<=["'`\s=:/])o[134]-(?:mini|pro|preview|deep-research|\d{4}-\d{2}-\d{2})[\w.-]*(?=["'`])/g],
+  ['model', /(?<=\bmodel\w*["']?\s*[:=]\s*["'`])o[134](?=["'`])/gi],
   ['model', /\bgemini-(?:\d|pro|flash|ultra|nano|exp)[\w.:-]*/g],
   ['model', /\b(?:meta-)?llama-?[1-9][\w.:-]*/g],
   ['model', /\b(?:mistral|mixtral|codestral|ministral)-[\w.:-]+/g],
@@ -198,6 +199,10 @@ export function selfTestCases() {
     ['hard-coded claude id is a hit', { 'src/a.mjs': 'const m = "claude-haiku-4-5";\n' }, 1, 'MODEL_OUTSIDE_PLAN src/a.mjs:1 model claude-haiku-4-5'],
     ['hard-coded gemini id is a hit', { 'src/a.py': 'MODEL = "gemini-2.5-flash"\n' }, 1, 'MODEL_OUTSIDE_PLAN src/a.py:1 model gemini-2.5-flash'],
     ['gpt id in a workflow is a hit', { '.github/workflows/x.yml': 'env:\n  MODEL: gpt-4o-mini\n' }, 1, 'MODEL_OUTSIDE_PLAN .github/workflows/x.yml:2 model gpt-4o-mini'],
+    ['bare o1 as a row id is not a hit', { 'src/a.mjs': "const row = { item_id: 'o1', org: [{ id: \"o3\" }] };\n" }, 0, 'MODEL_CALL_CHECK_OK'],
+    ['bare o3 as a model value is a hit', { 'src/a.mjs': "const req = { model: 'o3' };\n" }, 1, 'MODEL_OUTSIDE_PLAN src/a.mjs:1 model o3'],
+    ['a uid path like claude-501 is not a model', { 'src/a.json': '{"log": "/private/tmp/claude-501/x"}\n' }, 0, 'MODEL_CALL_CHECK_OK'],
+    ['claude-3-haiku is a hit', { 'src/a.json': '{"model": "claude-3-haiku-20240307"}\n' }, 1, 'MODEL_OUTSIDE_PLAN src/a.json:1 model claude-3-haiku-20240307'],
     ['o-series id is a hit', { 'src/a.ts': "const m = 'o3-mini';\n" }, 1, 'MODEL_OUTSIDE_PLAN src/a.ts:1 model o3-mini'],
     ['a path like google/bing is not a slug', { 'src/a.mjs': "const why = 'autocomplete demand (google/bing)';\n" }, 0, 'MODEL_CALL_CHECK_OK'],
     ['provider slug is a hit', { 'src/a.mjs': "const m = 'meta-llama/llama-3.3-70b-instruct:free';\n" }, 1, 'MODEL_OUTSIDE_PLAN src/a.mjs:1 model meta-llama/llama-3.3-70b-instruct:free'],
