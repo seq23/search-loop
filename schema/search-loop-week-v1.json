@@ -396,6 +396,50 @@
           "description": "reads in the last 7 days that could not tell (timeout, refused token, bad body, not_read)"
         }
       }
+    },
+    "zero_published": {
+      "type": "object",
+      "description": "v1.21.0 (optional; present while a streak lasts): runs in a row where BUILD had room under the live-page cap (quota above 0) and made no page. A run wholly held by the cap, mode off, or a stage without BUILD neither counts nor resets it; any page made ends it. red = true from run 2, when the run exits 4 with NAMED STOP [ZERO_PUBLISHED].",
+      "required": [
+        "runs",
+        "since",
+        "quota",
+        "reasons",
+        "red"
+      ],
+      "properties": {
+        "runs": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "since": {
+          "type": "string"
+        },
+        "quota": {
+          "type": "integer"
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "reason",
+              "count"
+            ],
+            "properties": {
+              "reason": {
+                "type": "string"
+              },
+              "count": {
+                "type": "integer"
+              }
+            }
+          }
+        },
+        "red": {
+          "type": "boolean"
+        }
+      }
     }
   }
 }

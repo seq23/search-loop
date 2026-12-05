@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { run } from '../bin/search-loop.mjs';
+import { run, exitFor } from '../bin/search-loop.mjs';
 import { FIXTURE_CONFIG_RAW, fixtureDraft } from '../src/fixture.mjs';
 import { selfTest } from '../src/self-test.mjs';
 import { checkReport, REPORT_FIELDS } from '../src/report.mjs';
@@ -90,7 +90,7 @@ test('unreadable global switch fails to slow, never normal', async () => {
   assert.match(m.notes.join(' '), /MODE_UNREAD/);
 });
 
-test('every free lane out is a NOTE the next run retries, never red — however long it lasts; the streak is named; a publish ends it', async () => {
+test('every free lane out is a NOTE the next run retries (NO_FREE_MODEL is never a stop); the streak is named; from run 2 ZERO_PUBLISHED makes it red; a publish ends both', async () => {
   const limited = async () => ({ ok: false, stop: 'NO_FREE_MODEL', rateLimited: true, reason: 'all 429' });
   const at = (h) => new Date(NOW.getTime() + h * 3600000);
   const streakOf = (root) => JSON.parse(fs.readFileSync(path.join(root, 'data/search-loop/runs.json'), 'utf8')).no_free_model;
@@ -108,12 +108,15 @@ test('every free lane out is a NOTE the next run retries, never red — however 
     assert.match(r.report.notes.join('\n'), new RegExp(`NAMED NOTE \\[NO_FREE_MODEL\\].*run ${i} in a row since`), 'the weekly report carries the note and the streak');
     assert.equal(streakOf(root).runs, i);
     assert.equal(streakOf(root).red, undefined);
+    // v1.21.0: 0 published with room to build, 2 runs in a row -> red (ZERO_PUBLISHED), saying both.
+    assert.equal(exitFor(r)?.stopCode ?? null, i >= 2 ? 'ZERO_PUBLISHED' : null, `run ${i}`);
   }
   // A run that publishes ends the streak.
   const ok = await run({ root, now: at(50), 'global-mode': 'normal', fetchImpl: fakeFetch(), chat: goodChat() });
   assert.ok(ok.did.build.published > 0);
   assert.equal(streakOf(root), undefined, 'a publishing run clears the streak');
   assert.doesNotMatch(ok.report.notes.join('\n'), /NO_FREE_MODEL/);
+  assert.equal(exitFor(ok), null);
 });
 
 test('missing model key (no lane has any credential) is a named stop line; CHECK and report still run', async () => {
@@ -509,30 +512,46 @@ test('a free model that never answers cannot hang the run: request timeout, call
   const { runClock, startClock } = await import('../src/util.mjs');
   const cfg = { root: process.cwd() };
   const msgs = [{ role: 'user', content: 'x' }];
-  // Every lane hangs until the request is aborted (a stuck socket).
+  // Every lane hangs until the request is aborted (a stuck socket). The abort is a real timer
+  // (src/free-reader.mjs post()), so nothing waits forever; the read budget is counted on an injected
+  // clock that a hung request moves by the time it was given, so the budget logic, not the runner's
+  // speed, decides how many models are asked (CI run 47524622554 asked 3 on a slow runner).
+  let t = 0; const clock = () => t;
   let calls = 0; const asked = [];
-  const hang = (u, init) => { calls++; asked.push(JSON.parse(init.body).model); return new Promise((_, rej) => init.signal.addEventListener('abort', () => rej(new Error('aborted')))); };
+  const hangFor = (timeoutMs, callMs) => {
+    let end = null;
+    return (u, init) => {
+      calls++; asked.push(JSON.parse(init.body).model);
+      end ??= t + callMs; // freeRead fixes its budget end (clock() + callMs) before the first request
+      const ms = Math.max(1, Math.min(timeoutMs, end - t)); // the time freeRead gave this request
+      return new Promise((_, rej) => init.signal.addEventListener('abort', () => { t += ms; rej(new Error('aborted')); }));
+    };
+  };
   process.env.GEMINI_API_KEY = 'gm';
   try {
     resetLanes(); startClock({});
     const t0 = Date.now();
-    let r = await freeChat({ plan: PLAN(), cfg, messages: msgs, apiKey: 'k', fetchImpl: hang, sleepImpl: async () => {}, timeoutMs: 100, callMs: 150 });
+    // Budget 150 ms, 100 ms a request: model 1 uses its full 100 ms (marked slow), model 2 is cut at
+    // the budget's end (50 ms), and no third model starts.
+    let r = await freeChat({ plan: PLAN(), cfg, messages: msgs, apiKey: 'k', fetchImpl: hangFor(100, 150), sleepImpl: async () => {}, timeoutMs: 100, callMs: 150, clock });
     assert.equal(r.ok, false);
     assert.equal(r.stop, 'NO_FREE_MODEL');
-    assert.ok(asked.length < PLAN().models.gemini_free.length + PLAN().models.openrouter_free.length, `the call budget stopped the chain (${asked.length} models asked)`);
-    assert.ok(Date.now() - t0 < 1000, `freeChat returned in ${Date.now() - t0}ms`);
-    assert.ok(Object.keys(laneState.slow).length >= 1, 'a model that timed out is marked slow');
+    assert.equal(asked.length, 2, `the call budget stopped the chain after 2 of ${PLAN().models.gemini_free.length + PLAN().models.openrouter_free.length} models (${asked.length} asked)`);
+    assert.equal(t, 150, 'the read ended exactly at its budget');
+    assert.ok(Date.now() - t0 < 5000, `freeChat returned in ${Date.now() - t0}ms, not the 90 s default timeout`);
+    assert.equal(Object.keys(laneState.slow).length, 1, 'the model that used its full timeout is marked slow; the one cut by the budget is not');
     assert.match(r.reason, /timed out/);
     // The slow models are skipped for the rest of the run: the next call does not re-wait on them.
     const slowBefore = Object.keys(laneState.slow).map((k) => k.split(':').slice(1).join(':'));
     const askedBefore = asked.length;
-    r = await freeChat({ plan: PLAN(), cfg, messages: msgs, apiKey: 'k', fetchImpl: hang, sleepImpl: async () => {}, timeoutMs: 100, callMs: 250 });
+    r = await freeChat({ plan: PLAN(), cfg, messages: msgs, apiKey: 'k', fetchImpl: hangFor(100, 250), sleepImpl: async () => {}, timeoutMs: 100, callMs: 250, clock });
+    assert.ok(asked.length > askedBefore, 'the second call asked models');
     const again = asked.slice(askedBefore).filter((m) => slowBefore.includes(m));
     assert.deepEqual(again, [], `a model that used its full timeout is not asked again in the run: ${again.join(', ')}`);
     // Past the run's soft budget no model call starts at all.
     resetLanes(); runClock.softAt = Date.now() - 1;
     const n = calls;
-    r = await freeChat({ plan: PLAN(), cfg, messages: msgs, apiKey: 'k', fetchImpl: hang, timeoutMs: 50, callMs: 400 });
+    r = await freeChat({ plan: PLAN(), cfg, messages: msgs, apiKey: 'k', fetchImpl: hangFor(50, 400), timeoutMs: 50, callMs: 400 });
     assert.equal(r.stop, 'MODEL_TIME_BUDGET');
     assert.equal(calls, n, 'no request after the budget');
   } finally { delete process.env.GEMINI_API_KEY; startClock({}); resetLanes(); }

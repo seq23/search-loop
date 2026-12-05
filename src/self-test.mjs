@@ -61,6 +61,7 @@ export function cases() {
     ['config: cap growth share over 0.5', () => checkConfig({ ...FIXTURE_CONFIG_RAW, cap: { grow_share: 2 } })],
     ['report: redirect without the existing URL', () => checkReport({ ...goodReport(), redirected: [{ query: 'x', strengthen: null }] })],
     ['report: cap without why', () => checkReport({ ...goodReport(), cap: { max_live_pages: 20, why: '' } })],
+    ['report: zero_published block without its streak', () => checkReport({ ...goodReport(), zero_published: { runs: 0, since: '', quota: 10, reasons: [], red: false } })],
     ['config: action on another host', () => checkConfig({ ...FIXTURE_CONFIG_RAW, action: { label: 'x', url: 'https://other.example.org/buy' } })],
     ['report: missing field', () => { const r = goodReport(); delete r.ai_bot_hits; return checkReport(r); }],
     ['report: invented zero instead of not read', () => checkReport({ ...goodReport(), conversions: '0' })],

@@ -32,7 +32,7 @@ export function sumDaily(daily, key, today) {
   return total;
 }
 
-export function buildReport(cfg, { mode, effectivePace, notes = [], stopped = false, now = new Date(), check = {}, ai = null } = {}) {
+export function buildReport(cfg, { mode, effectivePace, notes = [], stopped = false, now = new Date(), check = {}, ai = null, zeroPublished = null } = {}) {
   const L = ledger(cfg);
   const today = centralDate(now);
   const book = L.pages();
@@ -73,6 +73,8 @@ export function buildReport(cfg, { mode, effectivePace, notes = [], stopped = fa
     ai_misses: aiMissesBlock(L, { now, run: ai }),
     // v1.16.0 (additive): this week's Search Console comparison searches and which were queued first.
     comparison: comparisonBlock(L),
+    // v1.21.0 (additive): runs in a row where BUILD had room and made no page, with the top drop reasons.
+    ...(zeroPublished ? { zero_published: { runs: zeroPublished.runs, since: zeroPublished.since, quota: zeroPublished.quota, reasons: zeroPublished.reasons || [], red: zeroPublished.runs >= 2 } } : {}),
     // v1.17.0 (additive): every hand-given seed's outcome (built, strengthened, answered, refused, queued).
     seeds: seedsBlock(cfg, L),
     run_url: process.env.GITHUB_RUN_ID ? `${process.env.GITHUB_SERVER_URL || 'https://github.com'}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}` : null,
@@ -114,6 +116,10 @@ export function checkReport(r) {
   if (r && 'comparison' in r) {
     const c = r.comparison;
     if (typeof c === 'string' ? !c.startsWith('not read: ') : !(c && typeof c.pulled === 'string' && Number.isInteger(c.candidates) && (Number.isInteger(c.confirmed) || String(c.confirmed).startsWith('not read: ')) && Array.isArray(c.queued))) p.push('comparison must be "not read: <reason>" or {pulled, candidates, confirmed (a number or "not read: <reason>"), queued: [...]}');
+  }
+  if (r && 'zero_published' in r) {
+    const z = r.zero_published;
+    if (!(z && Number.isInteger(z.runs) && z.runs > 0 && typeof z.since === 'string' && Number.isInteger(z.quota) && Array.isArray(z.reasons) && typeof z.red === 'boolean')) p.push('zero_published must say runs, since, quota, reasons and red');
   }
   if (r?.state === 'off' && !(r.notes || []).some((n) => n.includes(OFF_SENTENCE))) p.push(`an off report must say "${OFF_SENTENCE}"`);
   return p;
