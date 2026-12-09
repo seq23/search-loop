@@ -1,7 +1,7 @@
 {
   "schema": "search-loop-mode-v1",
   "mode": "normal",
-  "synced_at": "2026-12-02T16:04:35Z",
+  "synced_at": "2026-12-09T00:05:04Z",
   "source": "repository variable SEARCH_LOOP_MODE on seq23/search-loop",
   "values": {
     "normal": "full pace",
