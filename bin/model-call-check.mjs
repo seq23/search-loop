@@ -6,9 +6,14 @@
 //   node node_modules/search-loop/bin/model-call-check.mjs [--root DIR] [--allow FILE]
 //   node bin/model-call-check.mjs --self-test
 //
-// Scans the tracked source (git ls-files): code and config files only (page text such as .md/.html is
-// not a caller), skipping node_modules, lockfiles, generated/dist/build output, minified and >1 MB files,
-// and whole-line comments. Finds (a) hard-coded model ids and (b) direct provider endpoints or SDK imports.
+// Scans the tracked source (git ls-files): code and config files, plus the code inside .html pages and
+// .astro/.vue/.svelte components (prose such as .md is not a caller), skipping node_modules, lockfiles,
+// generated/dist/build output, minified files, data files (.json/.yaml/.toml) over 1 MB, and whole-line
+// comments. Finds (a) hard-coded
+// model ids and (b) direct provider endpoints or SDK imports (npm names and CDN URLs such as esm.sh/openai).
+// In an .html page, the code is every <script> body (inline or module; JSON-LD is page text) and every
+// code-bearing attribute (src=, on*=, data-*=, action=, value=, javascript: URLs, <link rel=modulepreload>);
+// page text, comments, <style>, ids, canonical and <a href> links are not read. Line numbers stay the file's.
 //
 // model-plan.allow.json: {"allow":[{"glob":"scripts/llm_citation_probe.mjs","group":"C","reason":"the model id is what is measured"}]}
 //   groups: C probe target (the model id is what is measured) · D not a caller (validator, guard, test,
@@ -25,16 +30,23 @@ import { readFileSync, realpathSync, statSync, existsSync, mkdtempSync, writeFil
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
+import { Parser } from 'htmlparser2';
 
 export const ALLOW_FILE = 'model-plan.allow.json';
 export const GROUPS = { C: 'probe target', D: 'not a caller', R: 'plan reader', B: 'pending her ruling' };
 const MAX_BYTES = 1024 * 1024;
 
-const CODE_EXT = /\.(?:m?[jt]sx?|c[jt]s|py|sh|bash|zsh|rb|go|ya?ml|toml|json|jsonc)$/i;
+const CODE_EXT = /\.(?:m?[jt]sx?|c[jt]s|py|sh|bash|zsh|rb|go|ya?ml|toml|json|jsonc|astro|vue|svelte)$/i;
+const HTML_EXT = /\.(?:x?html?)$/i;
+// Data files over MAX_BYTES (page stores, reports) are skipped; code and pages are read at any size and any
+// line length, so a minified bundle or a one-line page is never passed unseen.
+const DATA_EXT = /\.(?:json|jsonc|ya?ml|toml)$/i;
 const SKIP_DIR = /(?:^|\/)(?:node_modules|dist|build|out|\.next|\.open-next|\.wrangler|\.vercel|\.output|coverage|generated|__generated__|vendor|\.venv|venv|__pycache__)\//;
 const LOCKFILE = /(?:^|\/)(?:package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|poetry\.lock|Pipfile\.lock|uv\.lock|Cargo\.lock|composer\.lock|Gemfile\.lock|go\.sum)$/;
 const MINIFIED = /\.min\.(?:js|mjs|css)$|\.map$|\.bundle\.js$/;
-const COMMENT_LINE = /^\s*(?:\/\/|#(?!!)|\/\*|\*|<!--|--\s)/;
+// A whole-line comment; a line that opens with /* ... */ and then has code (a minified bundle's license
+// banner) is code.
+const COMMENT_LINE = /^\s*(?:\/\/|#(?!!)|<!--|--\s|(?:\/\*|\*)(?!.*\*\/\s*\S))/;
 
 // What counts as a hit. Model ids are matched in code and config; a quote or separator must sit before the
 // short o-series ids so a variable named o1 is never a hit.
@@ -54,7 +66,42 @@ export const PATTERNS = [
   ['endpoint', /\bopenrouter\.ai\/api\b/gi],
   ['sdk', /(?:\bfrom\s+|\brequire\s*\(\s*|\bimport\s*\(\s*|\bimport\s+)["'](?:openai|@anthropic-ai\/sdk|@google\/genai|@google\/generative-ai)(?:\/[\w./-]*)?["']/g],
   ['sdk', /^\s*(?:from|import)\s+(?:openai|anthropic|google\.genai|google\.generativeai)\b/g],
+  // The same SDKs by URL or Deno specifier: a CDN (esm.sh/openai), deno.land/x/openai, npm:openai, jsr:@openai/openai.
+  ['sdk', /(?:\b(?:esm\.sh|esm\.run|cdn\.jsdelivr\.net\/npm|unpkg\.com|cdn\.skypack\.dev|jspm\.dev|deno\.land\/x)\/|\bga\.jspm\.io\/npm:|(?<![\w-])npm:)(?:openai|@anthropic-ai\/sdk|@google\/genai|@google\/generative-ai)(?![\w-])|(?<![\w-])jsr:@(?:openai\/openai|anthropic-ai\/sdk)(?![\w-])/g],
 ];
+
+// The code inside an HTML page, at its own offsets: script bodies and code-bearing attributes are kept,
+// every other character becomes a space (newlines stay, so a hit's line number is the file's). Code-bearing:
+// src/srcdoc/data/action/formaction, on* handlers, data-* and value (a model picker's options), a
+// javascript: URL, and <link href> that loads code (modulepreload, preload, prefetch, preconnect). Ids,
+// classes, canonical links, <a href> and alt/title/meta text are names and prose, not calls.
+const CODE_ATTR = /^(?:src|srcdoc|data|action|formaction|value|on[a-z]+|data-[\w.:-]+)$/i;
+const LOADING_REL = /\b(?:modulepreload|preload|prefetch|preconnect|dns-prefetch)\b/i;
+export function htmlCode(html) {
+  const out = html.replace(/[^\n]/g, ' ').split('');
+  const keep = (from, to) => { for (let i = from; i <= to && i < html.length; i++) out[i] = html[i]; };
+  let inScript = false;
+  let tag = '';
+  const attrs = [];
+  const parser = new Parser({
+    onopentagname(name) { tag = name.toLowerCase(); attrs.length = 0; },
+    onattribute(name, value) { attrs.push([name.toLowerCase(), parser.startIndex, parser.endIndex, value]); },
+    onopentag(name, attribs) {
+      for (const [n, from, to, value] of attrs) {
+        const code = CODE_ATTR.test(n) || /^\s*javascript:/i.test(value || '') || (n === 'href' && tag === 'link' && LOADING_REL.test(attribs.rel || ''));
+        if (code) keep(from, to);
+      }
+      attrs.length = 0;
+      inScript = tag === 'script' && !/ld\+json/i.test(attribs.type || '');
+    },
+    ontext() { if (inScript) keep(parser.startIndex, parser.endIndex); },
+    onclosetag() { inScript = false; },
+  }, { decodeEntities: false });
+  parser.write(html);
+  parser.end();
+  // Masked runs shrink to one space, so a minified page's line is only as long as its code.
+  return out.join('').replace(/ {2,}/g, ' ');
+}
 
 export class Stop extends Error {
   constructor(code, detail) { super(`${code} ${detail}`); this.code = code; this.detail = detail; }
@@ -100,7 +147,7 @@ export function trackedFiles(root) {
 }
 
 export function shouldScan(path) {
-  return CODE_EXT.test(path) && !SKIP_DIR.test(path) && !LOCKFILE.test(path) && !MINIFIED.test(path) && !path.endsWith(ALLOW_FILE);
+  return (CODE_EXT.test(path) || HTML_EXT.test(path)) && !SKIP_DIR.test(path) && !LOCKFILE.test(path) && !MINIFIED.test(path) && !path.endsWith(ALLOW_FILE);
 }
 
 function hasShebang(text) { return text.startsWith('#!'); }
@@ -110,7 +157,7 @@ export function findHits(text) {
   const lines = text.split('\n');
   for (let n = 0; n < lines.length; n++) {
     const line = lines[n];
-    if (line.length > 4000 || COMMENT_LINE.test(line)) continue;
+    if (COMMENT_LINE.test(line)) continue;
     const found = [];
     for (const [kind, re] of PATTERNS) {
       re.lastIndex = 0;
@@ -139,7 +186,7 @@ export function scan({ root = process.cwd(), allowFile } = {}) {
     if (!byExt && !noExt) { skipped++; continue; }
     let st;
     try { st = statSync(abs); } catch { skipped++; continue; }
-    if (!st.isFile() || st.size > MAX_BYTES) { skipped++; continue; }
+    if (!st.isFile() || (st.size > MAX_BYTES && DATA_EXT.test(rel))) { skipped++; continue; }
     let text;
     try { text = readFileSync(abs, 'utf8'); } catch { skipped++; continue; }
     if (noExt && !hasShebang(text)) { skipped++; continue; }
@@ -147,7 +194,7 @@ export function scan({ root = process.cwd(), allowFile } = {}) {
     scanned++;
     const entry = allow.entries.find((e) => e.re.test(rel));
     if (entry) entry.used++;
-    const hits = findHits(text);
+    const hits = findHits(HTML_EXT.test(rel) ? htmlCode(text) : text);
     for (const h of hits) {
       if (entry) allowed[entry.group]++;
       else outside.push({ file: rel, ...h });
@@ -213,6 +260,19 @@ export function selfTestCases() {
     ['extensionless shebang script is scanned', { 'bin/run': '#!/bin/bash\ncurl https://generativelanguage.googleapis.com/v1beta\n' }, 1, 'MODEL_OUTSIDE_PLAN bin/run:2 endpoint generativelanguage.googleapis.com'],
     ['allowlisted probe passes', { 'scripts/probe.mjs': 'const m = "gpt-4o-mini";\n', [ALLOW_FILE]: allow([probe]) }, 0, 'allowed C1'],
     ['page text, comments, node_modules and lockfiles are not hits', { 'src/a.mjs': '// we used claude-sonnet-4-5 here once\nexport {};\n', 'docs/a.md': 'gpt-4o-mini\n', 'node_modules/x/i.js': 'claude-3-haiku\n', 'package-lock.json': '{"openai/gpt-4o":1}\n', 'dist/b.js': 'gpt-4o\n' }, 0, 'MODEL_CALL_CHECK_OK'],
+    // Pages and components (v1.23.0): the code inside an .html page is read; its prose is not.
+    ['html inline script fetch to a provider is a hit', { 'public/index.html': '<!doctype html>\n<p>Hi</p>\n<script>\n  fetch("https://api.openai.com/v1/chat/completions", { method: "POST" });\n</script>\n' }, 1, 'MODEL_OUTSIDE_PLAN public/index.html:4 endpoint api.openai.com'],
+    ['html inline script model id is a hit', { 'site/ask.html': '<html><body>\n<script type="module">const body = { model: "claude-sonnet-4-5" };</script>\n' }, 1, 'MODEL_OUTSIDE_PLAN site/ask.html:2 model claude-sonnet-4-5'],
+    ['html module script CDN sdk import is a hit', { 'a.html': '<script type="module">\nimport OpenAI from "https://esm.sh/openai@4";\n</script>\n' }, 1, 'MODEL_OUTSIDE_PLAN a.html:2 sdk esm.sh/openai'],
+    ['html script src= CDN sdk is a hit', { 'a.htm': '<head>\n<script src="https://cdn.jsdelivr.net/npm/@anthropic-ai/sdk@0.30/+esm"></script>\n' }, 1, 'MODEL_OUTSIDE_PLAN a.htm:2 sdk cdn.jsdelivr.net/npm/@anthropic-ai/sdk'],
+    ['html onclick handler endpoint is a hit', { 'a.html': '<p>Ask</p>\n<button onclick="fetch(\'https://generativelanguage.googleapis.com/v1beta/x\')">Go</button>\n' }, 1, 'MODEL_OUTSIDE_PLAN a.html:2 endpoint generativelanguage.googleapis.com'],
+    ['html model picker option value is a hit', { 'a.html': '<select name="m">\n<option value="gpt-4o-mini">Fast</option>\n</select>\n' }, 1, 'MODEL_OUTSIDE_PLAN a.html:2 model gpt-4o-mini'],
+    ['html one-line minified page past 4000 chars is read', { 'a.html': `<p>${'x'.repeat(5000)}</p><script>${'var a=1;'.repeat(600)}fetch("https://openrouter.ai/api/v1/chat")</script>` }, 1, 'MODEL_OUTSIDE_PLAN a.html:1 endpoint openrouter.ai/api'],
+    ['html page text, ids, canonical, links, alt, meta, JSON-LD and comments are not hits', { 'a.html': '<head>\n<title>gpt-4o vs claude-opus-4-5</title>\n<meta name="description" content="We compared gpt-4o and gemini-2.5-pro">\n<link rel="canonical" href="https://x.example/q/which-is-better-openai-gpt-4o/">\n<script type="application/ld+json">{"name": "gpt-4o answer"}</script>\n</head>\n<!-- old: claude-3-haiku -->\n<div id="answer-gpt-4o-1" class="gpt-4o"><img alt="gpt-4o chart" src="/c.png"><a href="https://platform.openai.com/docs/models/gpt-4o">gpt-4o</a> said api.openai.com</div>\n<style>.gpt-4o{}</style>\n' }, 0, 'MODEL_CALL_CHECK_OK'],
+    ['a line opening with a license banner then code is read', { 'src/v.js': '/*! lib v1 */ fetch("https://api.anthropic.com/v1/messages")\n' }, 1, 'MODEL_OUTSIDE_PLAN src/v.js:1 endpoint api.anthropic.com'],
+    ['a Deno npm: sdk specifier is a hit', { 'supabase/functions/a/index.ts': 'import OpenAI from "npm:openai@4";\n' }, 1, 'MODEL_OUTSIDE_PLAN supabase/functions/a/index.ts:1 sdk npm:openai'],
+    ['an astro component is read', { 'src/pages/ask.astro': '---\nconst r = await fetch("https://api.openai.com/v1/responses");\n---\n<p>Ask</p>\n' }, 1, 'MODEL_OUTSIDE_PLAN src/pages/ask.astro:2 endpoint api.openai.com'],
+    ['a code file over 1 MB is read; a data file over 1 MB is skipped', { 'src/big.js': `${'// pad\n'.repeat(160000)}fetch("https://api.openai.com/v1")\n`, 'data/big.json': `{"m": "gpt-4o", "pad": "${'x'.repeat(1100000)}"}\n` }, 1, 'MODEL_OUTSIDE_PLAN src/big.js:160001 endpoint api.openai.com'],
     ['ALLOWLIST_UNREADABLE: not JSON', { 'src/a.mjs': 'x\n', [ALLOW_FILE]: '{nope' }, 1, 'NAMED STOP [ALLOWLIST_UNREADABLE]'],
     ['ALLOWLIST_UNREADABLE: unknown group', { 'scripts/probe.mjs': 'x\n', [ALLOW_FILE]: allow([{ ...probe, group: 'A' }]) }, 1, 'NAMED STOP [ALLOWLIST_UNREADABLE]'],
     ['ALLOWLIST_UNREADABLE: reason under 4 words', { 'scripts/probe.mjs': 'x\n', [ALLOW_FILE]: allow([{ ...probe, reason: 'probe' }]) }, 1, 'NAMED STOP [ALLOWLIST_UNREADABLE]'],
