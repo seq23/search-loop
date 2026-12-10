@@ -97,6 +97,12 @@ export function checkConfig(c) {
   need(Number.isInteger(t10.daily_budget) && t10.daily_budget >= 0 && Number.isInteger(t10.monthly_budget) && t10.monthly_budget >= 0, 'competition.top10.daily_budget / monthly_budget: whole numbers >= 0 (a site can lower its share, never raise it past the fleet ceiling)');
   // v1.17.0: hand-given searches and the product's own facts.
   p.push(...checkSeeds(c), ...checkProduct(c));
+  // v1.24.0: reference pages known to pass the source check for this site's topics (any publisher).
+  if (c.sources !== undefined) {
+    const urls = Array.isArray(c.sources) ? c.sources.map((s) => s?.url) : [];
+    need(Array.isArray(c.sources) && c.sources.length >= 2 && c.sources.length <= 30 && c.sources.every((s) => s && typeof s.url === 'string' && /^https:\/\/[^\s/]+\.[^\s/]+\/\S*$/.test(s.url) && typeof s.name === 'string' && s.name.trim()) && new Set(urls).size === urls.length,
+      'sources: 2-30 {"url", "name"}, each a distinct https page (a fact needs 2 distinct sources)');
+  }
   const lowered = [...(c.protected_paths || [])].map(String);
   if (o.dir) need(!lowered.some((pp) => pp === o.dir || o.dir.startsWith(pp + '/')), 'output.dir sits inside a protected path');
   return p;
