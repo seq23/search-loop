@@ -101,6 +101,16 @@ export function pageName(cfg, page) {
   return names.length ? t.replace(new RegExp(`\\s*[|–—-]\\s*(?:${names.join('|')})\\s*$`, 'i'), '').trim() : t;
 }
 
+// v1.24.0: a site's reference pages (config "sources"). Why: with nothing to cite, the free models
+// guessed deep links on dental bodies' sites that are gone (ada.org, mouthhealthy.org 404) or refuse
+// automated checks (aae.org, mayoclinic.org 403), so every draft failed the 2-source floor and
+// cynthiabrowndds.com published 0 pages from 8 to 10 Dec 2026. Each listed page is still fetched
+// like any source; a page that is down does not count.
+export function sourcesBrief(cfg) {
+  if (!cfg.sources?.length) return '';
+  return `\nReference pages for this site's topics that answer the source check today. When one of them states a fact you use, cite that page's exact URL as the fact's source_url. Any other source_url must be a page you are certain exists at that exact address: a guessed deep link fails the check and the page is not published. Never cite a listed page for a fact it does not state.${cfg.sources.map((s) => `\n- ${s.name}: ${s.url}`).join('')}`;
+}
+
 export function draftPrompt(cfg, target, related, problems) {
   const facts = cfg.health?.real_facts ? `\nReal facts on record (use only these for services/hours): ${JSON.stringify(cfg.health.real_facts)}` : '';
   // v1.5.0: a search that names one of the site's places gets real local substance, never a city-name swap.
@@ -120,7 +130,7 @@ export function draftPrompt(cfg, target, related, problems) {
     { role: 'system', content: `You write one web page that answers one search for ${cfg.site_name} (${cfg.base_url}). Audience: ${cfg.audience}. Voice (how to write; never copy these sentences into the page): ${cfg.voice}. You return ONLY a JSON object, no prose around it.` },
     { role: 'user', content: `Search to answer: "${target.query}"
 Existing pages on the site you may mention by name (do not invent others): ${related.map((r) => pageName(cfg, r)).join(' | ') || 'none'}
-The page ends by inviting the reader to: ${cfg.action.label}.${facts}${local}${productBrief(cfg)}${versus}
+The page ends by inviting the reader to: ${cfg.action.label}.${facts}${local}${productBrief(cfg)}${sourcesBrief(cfg)}${versus}
 
 Return JSON with exactly these keys:
 {
