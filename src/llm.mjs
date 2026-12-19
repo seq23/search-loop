@@ -13,6 +13,10 @@ export const ENGINE_KIND = '4';
 export { LIMITS };
 export const laneState = readerState;
 export function resetLanes() { resetFreeReader(); }
+// The site's tier for this process (one site per run). Set by run() from the config; "own" until then.
+let engineTier = 'own';
+export function setEngineTier(tier) { engineTier = tier; }
+export const getEngineTier = () => engineTier;
 
 // Returns { ok, answer, model } or { ok:false, stop, rateLimited, reason, attempts }.
 // Bounded in time: every request has LIMITS.requestMs, the whole call LIMITS.callMs
@@ -20,7 +24,7 @@ export function resetLanes() { resetFreeReader(); }
 // budget has passed (stop MODEL_TIME_BUDGET; the search stays queued).
 export async function freeChat({ messages, maxTokens = 3500, env = process.env, apiKey = env.OPENROUTER_API_KEY, fetchImpl = fetch, sleepImpl = sleep, timeoutMs = LIMITS.requestMs, callMs = LIMITS.callMs, clock = Date.now, now = new Date(), plan } = {}) {
   if (clock() > runClock.softAt) return { ok: false, stop: 'MODEL_TIME_BUDGET', rateLimited: false, reason: "the run's time budget is used; no new model call starts (the search stays queued)", attempts: [] };
-  const r = await freeRead({ kind: ENGINE_KIND, messages, maxTokens, temperature: 0.4, env: { ...env, OPENROUTER_API_KEY: apiKey }, fetchImpl, sleepImpl, timeoutMs, callMs, deadline: runClock.softAt, clock, now, plan, log: (line) => progress('model', line) });
+  const r = await freeRead({ kind: ENGINE_KIND, tier: engineTier, messages, maxTokens, temperature: 0.4, env: { ...env, OPENROUTER_API_KEY: apiKey }, fetchImpl, sleepImpl, timeoutMs, callMs, deadline: runClock.softAt, clock, now, plan, log: (line) => progress('model', line) });
   if (r.ok) { progress('model', `answered by ${r.lane} ${r.model}`); return { ok: true, answer: r.text, model: `${r.lane}:${r.model}`, attempts: r.attempts }; }
   return { ok: false, stop: r.stop, rateLimited: !!r.rateLimited, reason: r.reason, attempts: r.attempts };
 }

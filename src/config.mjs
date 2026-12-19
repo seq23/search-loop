@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { checkSeeds } from './seeds.mjs';
 import { checkProduct } from './product.mjs';
 import path from 'node:path';
+import { TIERS, tierRules } from './tier.mjs';
 import { CAP_DEFAULTS, DISTINCT_DEFAULTS, COMPETE_DEFAULTS } from './defaults.mjs';
 
 export const CONFIG_SCHEMA = 'search-loop-config-v1';
@@ -12,6 +13,7 @@ export const PAGE_FORMATS = ['dir-index', 'html-file'];
 
 export const DEFAULTS = {
   mode: 'normal',
+  tier: 'own',
   cap: CAP_DEFAULTS,
   distinct: DISTINCT_DEFAULTS,
   menu_pages_need_approval: false,
@@ -55,6 +57,7 @@ export function checkConfig(c) {
   need(c.action && typeof c.action.label === 'string' && typeof c.action.url === 'string', 'action.label and action.url (the site\'s one action) are required');
   need(Array.isArray(c.allowed_link_targets) && c.allowed_link_targets.length > 0, 'allowed_link_targets: at least one origin');
   need(['normal', 'slow', 'off'].includes(c.mode ?? 'normal'), 'mode must be normal | slow | off');
+  need(c.tier === undefined || TIERS.includes(c.tier), `tier must be ${TIERS.join(' | ')} (a missing tier is own)`);
   need(HEALTH_GATES.includes(c.health_gate ?? 'none'), `health_gate must be ${HEALTH_GATES.join(' | ')}`);
   need(c.gate?.banned_patterns === undefined || (Array.isArray(c.gate.banned_patterns) && c.gate.banned_patterns.every((x) => { try { new RegExp(x, 'i'); return typeof x === 'string'; } catch { return false; } })), 'gate.banned_patterns: a list of valid regular-expression strings');
   need(c.gate?.own_prices === undefined || (Array.isArray(c.gate.own_prices) && c.gate.own_prices.every((x) => typeof x === 'string' && x.trim().length >= 3)), 'gate.own_prices: a list of the site\'s own offer text, written exactly as on the page (e.g. "DIY Credit Letter Kit ($19 once)")');
@@ -117,6 +120,8 @@ export function loadConfig(file, root = process.cwd()) {
   const cfg = merge(DEFAULTS, raw);
   cfg.cap = { ...CAP_DEFAULTS, ...(raw.cap || {}) };
   cfg.distinct = { ...DISTINCT_DEFAULTS, ...(raw.distinct || {}) };
+  // A friend-tier site with no `mode` of its own runs slow (the tier's default pace).
+  if (raw.mode === undefined && TIERS.includes(raw.tier)) cfg.mode = tierRules(raw.tier).defaultMode;
   cfg.root = root;
   cfg.ledger_dir = raw.ledger_dir || DEFAULTS.ledger_dir;
   return { cfg, problems };

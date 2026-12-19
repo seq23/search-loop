@@ -66,6 +66,11 @@
       ],
       "description": "engine pages Search Console reports indexed (URL Inspection)"
     },
+    "tier": {
+      "type": "string",
+      "enum": ["own", "friend"],
+      "description": "v1.25.0 (optional on older reports): own = her own selling site, first use of the shared free AI quota; friend = a friend or client site that only uses what her own sites leave (no Gemini lane, Workers AI stops at 6,000 neurons, runs after her own sites, slow pace by default)"
+    },
     "pace": {
       "type": "integer",
       "minimum": 0,
