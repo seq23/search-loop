@@ -115,3 +115,10 @@ test('when every rewrite is kept it is one call, as before', async () => {
   await lengthenShort({ direct_answer: 'Short.', faq: [{ q: 'q', a: 'Short.' }] }, { cfg: {}, chat: async () => { n++; return { ok: true, answer: JSON.stringify({ items: [{ id: 'answer', text: longer }, { id: 'faq0', text: longer }] }) }; } });
   assert.equal(n, 1);
 });
+
+test('the word band edges: 39 and 71 refused, 40 and 70 kept', () => {
+  assert.match(rewriteVerdict('It is a card.', w(39)), /39 words, wanted 40-70/);
+  assert.equal(rewriteVerdict('It is a card.', w(40)), '');
+  assert.equal(rewriteVerdict('It is a card.', w(70)), '');
+  assert.match(rewriteVerdict('It is a card.', w(71)), /71 words/);
+});
