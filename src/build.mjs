@@ -42,29 +42,60 @@ export const offLanguage = (cfg, query) => (cfg.language || 'en').startsWith('en
 // adds no number, price or capitalised name the original lacked; anything else keeps the original,
 // and the gate judges it as before. Nothing is padded by code.
 export const LENGTHEN_BAND = [LIMITS.faqAnswer[0], 70];
+export const META_BAND = [LIMITS.meta[0], LIMITS.meta[1]];
 const numbersOf = (t) => new Set(String(t).match(/\$?\d[\d,.]*%?/g) || []);
 const namesOf = (t) => new Set((String(t).match(/(?<!^|[.!?]\s)\b[A-Z][a-z]{2,}\b/g) || []));
-export function keepRewrite(before, after) {
-  const n = wordCount(after);
-  if (!after || n < LENGTHEN_BAND[0] || n > LENGTHEN_BAND[1]) return false;
-  const bn = numbersOf(before); for (const x of numbersOf(after)) if (!bn.has(x)) return false;
-  const bw = new Set(String(before).split(/\W+/)); for (const x of namesOf(after)) if (!bw.has(x)) return false;
-  return true;
+// Why a rewrite is refused, or '' when it is kept. `known` is the rest of the same draft (its H1, questions, other
+// answers) plus the site's own name: a word already on the page is not a new fact. A new number is never let through.
+export function rewriteVerdict(before, after, { chars = false, known = '' } = {}) {
+  const [lo, hi] = chars ? META_BAND : LENGTHEN_BAND;
+  const n = chars ? String(after || '').length : wordCount(after);
+  if (!after) return 'empty';
+  if (n < lo || n > hi) return `${n} ${chars ? 'characters' : 'words'}, wanted ${lo}-${hi}`;
+  const bn = numbersOf(before); for (const x of numbersOf(after)) if (!bn.has(x)) return `added the number ${x}`;
+  const bw = new Set(`${before} ${known}`.split(/\W+/)); for (const x of namesOf(after)) if (!bw.has(x)) return `added the name ${x}`;
+  return '';
 }
+export const keepRewrite = (before, after, opts) => !rewriteVerdict(before, after, opts);
+// A model's reply to "give me JSON items" comes in more shapes than {"items":[{id,text}]}: a bare array, an object
+// keyed by id, "FAQ 1" for "faq1", "answer" for "text". All of them mean the same thing; none of them adds a fact.
+const idKey = (x) => String(x ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+export function rewrittenItems(parsed) {
+  const rows = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.items) ? parsed.items
+    : (parsed && typeof parsed === 'object' ? Object.entries(parsed.items && typeof parsed.items === 'object' ? parsed.items : parsed).map(([id, text]) => ({ id, text })) : []);
+  const got = new Map();
+  for (const x of rows) {
+    const text = typeof x?.text === 'string' ? x.text : String(x?.text ?? x?.answer ?? x?.rewrite ?? x?.a ?? '');
+    if (x?.id !== undefined && text.trim()) got.set(idKey(x.id), text.trim());
+  }
+  return got;
+}
+const rewriteAsk = (items, refused = {}) => 'Rewrite each item below. For an item with unit "words" write 45-55 words; for unit "characters" write 125-155 characters (count them). Keep the same meaning and the same facts. Add no new number, price, date, name, promise or claim: explain, give the reason or the next step instead. Plain words.' + (Object.keys(refused).length ? ' Your last rewrite of some items was refused; each says why under "refused": fix exactly that.' : '') + ' Reply with only JSON: {"items":[{"id":"...","text":"..."}]}\n\n' + JSON.stringify({ items: items.map((it) => ({ ...it, ...(refused[it.id] ? { refused: refused[it.id] } : {}) })) });
 export async function lengthenShort(draft, { cfg, chat, fetchImpl }) {
   if (!draft) return draft;
   const short = [];
-  if (wordCount(draft.direct_answer) < LIMITS.answer[0]) short.push({ id: 'answer', text: draft.direct_answer });
-  (draft.faq || []).forEach((f, i) => { if (wordCount(f.a) < LIMITS.faqAnswer[0]) short.push({ id: `faq${i}`, q: f.q, text: f.a }); });
+  if (wordCount(draft.direct_answer) < LIMITS.answer[0]) short.push({ id: 'answer', unit: 'words', text: draft.direct_answer });
+  (draft.faq || []).forEach((f, i) => { if (wordCount(f.a) < LIMITS.faqAnswer[0]) short.push({ id: `faq${i}`, unit: 'words', q: f.q, text: f.a }); });
+  if (draft.meta_description && String(draft.meta_description).length < LIMITS.meta[0]) short.push({ id: 'meta', unit: 'characters', text: draft.meta_description });
   if (!short.length) return draft;
-  const ask = 'Rewrite each answer below to 45-55 words. Keep the same meaning and the same facts. Add no new number, price, date, name, promise or claim: explain, give the reason or the next step instead. Plain words. Reply with only JSON: {"items":[{"id":"...","text":"..."}]}\n\n' + JSON.stringify({ items: short });
-  const r = await chat({ cfg, messages: [{ role: 'user', content: ask }], fetchImpl });
-  if (!r?.ok) return draft;
-  const got = new Map(((parseJsonAnswer(r.answer) || {}).items || []).map((x) => [x.id, String(x.text || '').trim()]));
+  const known = [cfg?.site_name, draft.h1, draft.title_lead, draft.direct_answer, ...(draft.faq || []).flatMap((f) => [f.q, f.a])].filter(Boolean).join(' ');
   const out = { ...draft, faq: (draft.faq || []).map((f) => ({ ...f })) };
-  for (const it of short) {
-    const t = got.get(it.id); if (!keepRewrite(it.text, t)) continue;
-    if (it.id === 'answer') out.direct_answer = t; else out.faq[Number(it.id.slice(3))].a = t;
+  let todo = short, refused = {};
+  // Two asks at most: the second names, for each refused item, exactly why (a new number, a new name, the wrong length).
+  for (let round = 0; round < 2 && todo.length; round++) {
+    const r = await chat({ cfg, messages: [{ role: 'user', content: rewriteAsk(todo, refused) }], fetchImpl });
+    if (!r?.ok) { progress('lengthen', `round ${round + 1}: no answer from the free model`); break; }
+    const got = rewrittenItems(parseJsonAnswer(r.answer));
+    if (!got.size) progress('lengthen', `round ${round + 1}: the reply was not the items asked for`);
+    const next = []; refused = {};
+    for (const it of todo) {
+      const t = got.get(idKey(it.id));
+      const why = t ? rewriteVerdict(it.text, t, { chars: it.id === 'meta', known }) : 'no rewrite came back for this item';
+      if (!why) { if (it.id === 'answer') out.direct_answer = t; else if (it.id === 'meta') out.meta_description = t; else out.faq[Number(it.id.slice(3))].a = t; continue; }
+      progress('lengthen', `round ${round + 1}: ${it.id} kept as written (${why})`);
+      refused[it.id] = why; next.push(it);
+    }
+    todo = next;
   }
   return out;
 }
