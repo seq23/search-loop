@@ -43,6 +43,10 @@ export function noFreeModelStreak(prev, { out, now = new Date() }) {
 export function parseJsonAnswer(text) {
   const s = String(text || '');
   const fence = s.match(/```(?:json)?\s*([\s\S]*?)```/);
-  const body = fence ? fence[1] : s.slice(s.indexOf('{'), s.lastIndexOf('}') + 1);
-  try { return JSON.parse(body); } catch { return null; }
+  const o = s.indexOf('{'), a = s.indexOf('[');
+  const objBody = s.slice(o, s.lastIndexOf('}') + 1);
+  // A reply that opens with a list (not with an object) is a list: [{"id":..},{..}].
+  const listFirst = !fence && a >= 0 && (o < 0 || a < o);
+  const body = fence ? fence[1] : (listFirst ? s.slice(a, s.lastIndexOf(']') + 1) : objBody);
+  try { return JSON.parse(body); } catch { if (listFirst && o >= 0) { try { return JSON.parse(objBody); } catch { return null; } } return null; }
 }
