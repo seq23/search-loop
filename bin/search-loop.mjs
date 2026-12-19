@@ -18,7 +18,8 @@ import { publishedFrozen } from '../src/config.mjs';
 import { NamedStop, EXIT, isoWeek, centralDate, writeJson, startClock, progress, runClock } from '../src/util.mjs';
 import { selfTest } from '../src/self-test.mjs';
 import { draftSlot } from '../src/slot.mjs';
-import { resetLanes, noFreeModelStreak } from '../src/llm.mjs';
+import { resetLanes, setEngineTier, noFreeModelStreak } from '../src/llm.mjs';
+import { TIER_RULES } from '../src/tier.mjs';
 import { zeroPublishedStreak, zeroPublishedVerdict, zeroPublishedLine, seedFromPages } from '../src/zero-published.mjs';
 import crypto from 'node:crypto';
 import { treeSnapshot, pagesWritten } from '../src/written.mjs';
@@ -32,7 +33,8 @@ function args(argv) {
   return o;
 }
 
-export const staggerMinutes = (site) => parseInt(crypto.createHash('sha256').update(String(site)).digest('hex').slice(0, 8), 16) % 40;
+// Own sites wait 0-39 minutes after the cron; friend sites 40-79, so her own sites go first.
+export const staggerMinutes = (site, tier) => (tier === 'friend' ? TIER_RULES.friend.staggerBase : 0) + (parseInt(crypto.createHash('sha256').update(String(site)).digest('hex').slice(0, 8), 16) % 40);
 
 export async function run(opts) {
   const root = path.resolve(opts.root || process.cwd());
@@ -43,12 +45,13 @@ export async function run(opts) {
   // Before anything is written: what the site looks like, to tell afterwards which files this run changed.
   const snapBefore = treeSnapshot(root);
   resetLanes();
+  setEngineTier(cfg.tier);
   // Stagger: every site shares the same free lanes, so a scheduled run waits a
   // fixed, site-specific 0-39 minutes before it starts (runner minutes are free on
   // public repos). Dispatched runs start at once. cfg.llm.stagger=false turns it off.
   if (process.env.GITHUB_EVENT_NAME === 'schedule' && cfg.llm?.stagger !== false && !opts.noStagger) {
-    const mins = staggerMinutes(cfg.site);
-    console.log(`stagger: ${cfg.site} waits ${mins} min so sites do not hit the shared free lanes together`);
+    const mins = staggerMinutes(cfg.site, cfg.tier);
+    console.log(`stagger: ${cfg.site} (${cfg.tier} tier) waits ${mins} min so sites do not hit the shared free lanes together${cfg.tier === 'friend' ? ' and her own sites go first' : ''}`);
     await new Promise((r) => setTimeout(r, mins * 60000));
   }
   // Time budget, counted after the stagger. Soft: nothing new starts after it
@@ -194,6 +197,7 @@ async function main() {
     const { cfg, problems } = loadConfig(o.config || 'search-loop.config.json', root);
     if (problems.length) throw new NamedStop('CONFIG_INVALID', problems.join('; '), EXIT.PROBLEMS);
     if (!o.slot || !o.out) throw new NamedStop('SLOT_INVALID', 'draft-slot needs --slot <slot.json> and --out <draft.json>', EXIT.PROBLEMS);
+    setEngineTier(cfg.tier);
     const r = await draftSlot(cfg, JSON.parse(fs.readFileSync(path.resolve(root, o.slot), 'utf8')));
     writeJson(path.resolve(root, o.out), r);
     if (!r.ok) throw new NamedStop(r.stop, r.reason, r.stop === 'FREE_MODEL_KEY_MISSING' ? EXIT.CREDENTIAL : EXIT.PROBLEMS);

@@ -115,9 +115,9 @@ jobs:
     if: inputs.stage != 'validate' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request_target'
     environment: reviewed-main
     runs-on: ubuntu-latest
-    # ~4x a normal run (20 min) after the scheduled stagger (0-39 min). The engine's own
+    # ~4x a normal run (20 min) after the scheduled stagger (0-39 min own, 40-79 min friend tier). The engine's own
     # soft budget (35 min) and watchdog (55 min, NAMED STOP [RUN_HUNG]) end first.
-    timeout-minutes: 100
+    timeout-minutes: 140
     outputs:
       mode: ${{ steps.engine.outputs.mode }}
       published: ${{ steps.engine.outputs.published }}

@@ -50,6 +50,7 @@ export function buildReport(cfg, { mode, effectivePace, notes = [], stopped = fa
     schema: REPORT_SCHEMA,
     week: isoWeek(now),
     site: cfg.site,
+    tier: cfg.tier === 'friend' ? 'friend' : cfg.tier === 'own' || cfg.tier === undefined ? 'own' : 'friend',
     generated_at: now.toISOString(),
     state: stopped ? 'stopped' : mode === 'normal' ? 'running' : mode,
     published: pages.filter((p) => within7(p.published_at, today)).length,
@@ -98,6 +99,7 @@ export function checkReport(r) {
   const p = [];
   if (!r || r.schema !== REPORT_SCHEMA) p.push(`schema must be ${REPORT_SCHEMA}`);
   for (const f of REPORT_FIELDS) if (!(f in (r || {}))) p.push(`missing field ${f}`);
+  if (r && 'tier' in r && !['own', 'friend'].includes(r.tier)) p.push('tier must be own or friend');
   if (r && !STATES.includes(r.state)) p.push(`state must be one of ${STATES.join('|')}`);
   for (const f of ['published', 'wins', 'undone', 'merged', 'pace']) if (r && typeof r[f] !== 'number') p.push(`${f} must be a number`);
   for (const f of ['indexed', 'ai_visitors', 'ai_bot_hits', 'conversions']) if (r && !(typeof r[f] === 'number' || (typeof r[f] === 'string' && r[f].startsWith('not read: ')))) p.push(`${f} must be a number or "not read: <reason>"`);

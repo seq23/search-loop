@@ -23,7 +23,7 @@ async function main() {
     let input;
     try { input = JSON.parse(await new Response(process.stdin).text()); } catch (e) { out({ ok: false, stop: 'BAD_INPUT', reason: `stdin is not JSON: ${e.message}` }); return 2; }
     try {
-      const r = await freeRead({ kind: input.kind, messages: input.messages, prompt: input.prompt, system: input.system, maxTokens: Number(input.max_tokens) || 1024, temperature: input.temperature ?? 0.4 });
+      const r = await freeRead({ kind: input.kind, messages: input.messages, prompt: input.prompt, system: input.system, tier: input.tier, maxTokens: Number(input.max_tokens) || 1024, temperature: input.temperature ?? 0.4 });
       out(r.ok ? { ok: true, text: r.text, lane: r.lane, model: r.model, kind: r.kind } : { ok: false, stop: r.stop, reason: r.reason, rate_limited: r.rateLimited });
       return r.ok ? 0 : 3;
     } catch (e) {

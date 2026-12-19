@@ -21,6 +21,7 @@
 //
 // A plan that cannot be read is the named stop MODEL_PLAN_UNREADABLE: there is no default list.
 import { setTimeout as delay } from 'node:timers/promises';
+import { tierRules, tierName } from './tier.mjs';
 
 export const PLAN_URL = 'https://raw.githubusercontent.com/seq23/boss-os/main/src/shared/models/chains.json';
 export const MAIN_CLOUDFLARE_ACCOUNT_ID = '8d147e242033699dd37c6f5a451f48d2';
@@ -101,8 +102,9 @@ export function kindId(plan, kind) {
 }
 
 /** Why this reader does not run a lane, or null when it does. */
-export function skipWhy(plan, lane) {
+export function skipWhy(plan, lane, tier) {
   const l = plan.lanes[lane] || {};
+  if (lane === 'gemini_free' && !tierRules(tier).gemini) return `${tierName(tier)} tier: the Gemini free quota is kept for her own sites`;
   if (Object.hasOwn(RUNNABLE, lane)) return l.pay === RUNNABLE[lane] ? null : `the plan says pay=${l.pay}; this reader runs it only as ${RUNNABLE[lane]}`;
   if (lane === 'claude_api') return 'capped Claude API: its ledger needs the Boss OS owner session (Mac only)';
   if (l.where === 'mac') return 'Mac-only lane (signs in with a file on her Mac)';
@@ -111,19 +113,19 @@ export function skipWhy(plan, lane) {
 }
 
 /** A kind's order with each step marked run or skipped. */
-export function routeFor(plan, kind) {
+export function routeFor(plan, kind, tier) {
   const id = kindId(plan, kind);
   if (!id) return null;
-  return plan.kinds[id].order.map((s) => ({ ...s, kind: id, skip: skipWhy(plan, s.lane) }));
+  return plan.kinds[id].order.map((s) => ({ ...s, kind: id, skip: skipWhy(plan, s.lane, tier) }));
 }
 
 // ----------------------------------------------------------------------- run state
 // Per process: a lane whose day is used is closed for the run; a model that timed out with
 // its full turn is skipped for the run; a Gemini key that answered 429 cools for the plan's
 // cooldownMinutes. Tests call resetFreeReader().
-export const readerState = { closed: {}, slow: {}, keyCool: {}, keyDead: {}, cursor: 0, workersNeurons: 0, logged: new Set() };
+export const readerState = { closed: {}, slow: {}, keyCool: {}, keyDead: {}, cursor: 0, workersNeurons: 0, workersRun: 0, logged: new Set() };
 export function resetFreeReader({ plan = false } = {}) {
-  Object.assign(readerState, { closed: {}, slow: {}, keyCool: {}, keyDead: {}, cursor: 0, workersNeurons: 0, logged: new Set() });
+  Object.assign(readerState, { closed: {}, slow: {}, keyCool: {}, keyDead: {}, cursor: 0, workersNeurons: 0, workersRun: 0, logged: new Set() });
   if (plan) planCache = null;
 }
 
@@ -298,9 +300,13 @@ async function workersMain(ctx) {
   const worst = worstNeurons(rate, ctx.messages, ctx.maxTokens);
   const used = await workersUsedToday({ fetchImpl: ctx.fetchImpl, account, token, now: ctx.now });
   if (used.notRead) { readerState.closed.workers_ai_main = `today's Workers AI usage could not be read (${used.notRead}); overage is billed, so the lane fails closed`; return { next: true }; }
+  const rules = tierRules(ctx.tier);
+  const ceiling = Math.min(WORKERS_MAIN.accountCeiling, rules.workersCeiling);
   const all = Math.round(Math.max(used.all, readerState.workersNeurons));
-  if (all + worst > WORKERS_MAIN.accountCeiling) { readerState.closed.workers_ai_main = `the main account's free Workers AI allowance is used today (${all} + ${worst} > ${WORKERS_MAIN.accountCeiling} neurons)`; return { next: true }; }
+  if (rules.workersRunShare != null && readerState.workersRun + worst > rules.workersRunShare) { readerState.closed.workers_ai_main = `${tierName(ctx.tier)} tier: this run's Workers AI share is used (${readerState.workersRun} + ${worst} > ${rules.workersRunShare} neurons)`; return { next: true }; }
+  if (all + worst > ceiling) { readerState.closed.workers_ai_main = `the main account's free Workers AI allowance is used today (${all} + ${worst} > ${ceiling} neurons${tierName(ctx.tier) === 'own' ? '' : ', friend tier ceiling'})`; return { next: true }; }
   readerState.workersNeurons = all + worst;
+  readerState.workersRun += worst;
   return workersRun(ctx, 'workers_ai_main', account, ctx.env.CLOUDFLARE_WORKERS_AI_TOKEN || token);
 }
 
@@ -319,7 +325,7 @@ function logOnce(ctx, key, line) { if (readerState.logged.has(key)) return; read
 export async function freeRead({
   kind, messages, prompt, system, maxTokens = 1024, temperature = 0.4, env = process.env,
   fetchImpl = fetch, sleepImpl = (ms) => delay(ms), timeoutMs = LIMITS.requestMs, callMs = LIMITS.callMs,
-  deadline, clock = Date.now, now = new Date(), plan, planUrl = PLAN_URL, log = defaultLog,
+  deadline, clock = Date.now, now = new Date(), tier, plan, planUrl = PLAN_URL, log = defaultLog,
 } = {}) {
   if (!messages) messages = [...(system ? [{ role: 'system', content: String(system) }] : []), ...(prompt ? [{ role: 'user', content: String(prompt) }] : [])];
   if (!Array.isArray(messages) || !messages.some((m) => m?.role === 'user' && String(m.content || '').trim())) throw new Error('freeRead: a user message (messages or prompt) is required');
@@ -335,10 +341,10 @@ export async function freeRead({
   const id = kindId(plan, kind);
   if (!id) return { ok: false, stop: 'UNKNOWN_KIND', reason: `${String(kind)} is not a kind in boss-os chains.json`, rateLimited: false, attempts };
   if (plan.kinds[id].order.some((s) => s.maskedOnly)) return { ok: false, stop: 'KIND_NOT_SERVED', reason: `kind ${id} (${plan.kinds[id].name}) carries real LP data, which this reader never serves`, rateLimited: false, attempts };
-  const steps = routeFor(plan, id);
+  const steps = routeFor(plan, id, tier);
   const end = Math.min(clock() + callMs, deadline ?? Infinity);
   if (clock() >= end) return { ok: false, stop: 'MODEL_TIME_BUDGET', reason: 'the read budget is used; no model call started', rateLimited: false, attempts };
-  const ctx = { plan, env, fetchImpl, messages, maxTokens, temperature, timeoutMs, deadline: end, clock, now, attempts, log };
+  const ctx = { plan, tier, env, fetchImpl, messages, maxTokens, temperature, timeoutMs, deadline: end, clock, now, attempts, log };
   const missing = {};
   let waited = 0;
   for (let round = 0; round < BACKOFF.rounds; round++) {
