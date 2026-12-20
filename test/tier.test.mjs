@@ -26,6 +26,17 @@ const gem = () => J(200, { choices: [{ message: { content: 'gemini answer' } }] 
 const orr = () => J(200, { choices: [{ message: { content: 'openrouter answer' } }], model: 'or/a:free' });
 beforeEach(() => resetFreeReader({ plan: true }));
 
+test('README time limits match the scheduled loop job timeout', () => {
+  const workflow = fs.readFileSync(new URL('../.github/workflows/search-loop.yml', import.meta.url), 'utf8');
+  const readme = fs.readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  const loopJob = workflow.match(/^  loop:\n(?:^ {4}.*\n|^\n)*/m)?.[0];
+  const timeout = loopJob?.match(/^    timeout-minutes: (\d+)$/m)?.[1];
+  assert.ok(timeout, 'loop job must declare a timeout');
+  const timeLimits = readme.split('\n').find((line) => line.startsWith('- **Time limits'));
+  assert.ok(timeLimits, 'README must document time limits');
+  assert.equal(timeLimits.match(/job itself times out at (\d+) min/)?.[1], timeout);
+});
+
 test('own tier and a missing tier keep Gemini first, exactly as before', async () => {
   for (const tier of [undefined, null, 'own']) {
     resetFreeReader();
