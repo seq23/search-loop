@@ -215,6 +215,10 @@ async function openrouterFree(ctx) {
     const ms = turn(ctx, 'openrouter_free', model); if (ms == null) continue;
     const r = await post(ctx.fetchImpl, OPENROUTER_ENDPOINT, { authorization: `Bearer ${key}` }, {
       model, messages: ctx.messages, max_tokens: ctx.maxTokens, temperature: ctx.temperature, usage: { include: true },
+      // Reasoning off (v1.2.5 had it; v1.18.0 dropped it): the plan's :free models are thinking models, and with
+      // reasoning on they spend the token budget on hidden thoughts and answer "" or time out at 90 s, so the lane
+      // never answers and friend sites (no Gemini) fall through to the one shared Workers AI allowance.
+      reasoning: { enabled: false },
       // Server-side guard as well: no provider may be picked above $0.
       provider: { max_price: { prompt: 0, completion: 0 }, allow_fallbacks: true },
     }, ms);
