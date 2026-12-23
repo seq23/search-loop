@@ -122,6 +122,22 @@ export function matchIntent(cfg, text, corpus, { exceptRoute } = {}) {
   return best;
 }
 
+// The site's own search data can name the page a search already ranks with. When that is a page
+// the engine did not write, a new page would compete with our own: it becomes a strengthen brief.
+// The home page and a section hub rank for many searches and answer none, so they do not count.
+export function rankedOwnPage(cfg, target, corpus) {
+  const key = (r) => r.replace(/(\/index)?\.html?$/, '').replace(/\/$/, '');
+  const url = target.signals?.gsc_page;
+  const at = url ? routeOfUrl(cfg, url) : null;
+  if (!at || !key(at)) return null;
+  const hubs = [cfg.output.url_prefix, ...Object.values(cfg.languages || {}).flatMap((l) => [l?.home_url, l?.section_url])];
+  if (hubs.some((h) => h && routeOfUrl(cfg, h) && key(routeOfUrl(cfg, h)) === key(at))) return null;
+  const same = corpus.filter((c) => c.kind !== 'reserved' && key(c.route) === key(at));
+  if (!same.length || same.some((c) => c.kind === 'engine')) return null;
+  const c = same[0];
+  return { url: c.url, route: c.route, kind: c.kind, matched_text: c.sets[0].text, by: 'the search data names this page as already ranking for it', score: 1 };
+}
+
 // Same answer: the draft's direct answer against every live engine page's stored draft.
 export function answerShingles(text) { return shingles(text, 3); }
 export function matchAnswer(cfg, answer, answers) {

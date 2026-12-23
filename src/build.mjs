@@ -2,6 +2,7 @@
 // once it passes the gate, only while the site is under its outcome-gated cap
 // (cap.mjs). A search with the same intent as an existing page becomes a
 // "strengthen <URL>" brief instead (distinct.mjs).
+import { missingMessage, missingStrings, primaryLang, siteLang } from './language.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ledger } from './ledger.mjs';
@@ -12,7 +13,7 @@ import { gateReport, LIMITS, GATE_VERSION, rivalPattern } from './gate.mjs';
 import { centralDate, slugify, tokenOverlap, shingles, stripTags, sha256, fetchText, daysBetween, pastSoft, progress, wordCount } from './util.mjs';
 import { intentKey as keyOf } from './find.mjs';
 import { currentCap, liveEnginePages, recordHeld, CAP_DEFAULTS } from './cap.mjs';
-import { corpusFor, matchIntent, matchAnswer, engineAnswers, intentWords, siteWordsOf, answerShingles } from './distinct.mjs';
+import { corpusFor, matchIntent, rankedOwnPage, matchAnswer, engineAnswers, intentWords, siteWordsOf, answerShingles } from './distinct.mjs';
 import { isProtected, publishedFrozen, approvalOf } from './config.mjs';
 import { laneQueue, laneRatio } from './compete.mjs';
 import { productBrief, productClaims, hasProduct, productName } from './product.mjs';
@@ -168,6 +169,7 @@ Return JSON with exactly these keys:
  "h1": "the search phrased as a clear question or title, 30-70 characters",
  "title_lead": "the search first, ${LIMITS.title[0] - cfg.site_name.length - 3 > 10 ? LIMITS.title[0] - cfg.site_name.length - 3 : 15}-${LIMITS.title[1] - cfg.site_name.length - 3} characters, no site name",
  "meta_description": "${LIMITS.meta[0]}-${LIMITS.meta[1]} characters, plain answer to the search",
+ "language": "the two-letter ISO 639-1 code of the language you wrote this page in, for example en or es",
  "direct_answer": "${LIMITS.answer[0]}-${LIMITS.answer[1]} words that answer the search outright and define it in the form '<subject> is ...'",
  "sections": [ {"heading": "a question people ask about this", "paragraphs": ["120-180 words", "..."], "bullets": ["optional: 3-6 short list items"]} ],  // 4-5 sections, 650+ words in total; at least one section has "bullets"
  "faq": [ {"q": "a related question", "a": "${LIMITS.faqAnswer[0]}-${LIMITS.faqAnswer[1]} words"} ],  // exactly 4
@@ -201,6 +203,7 @@ export function cleanDraft(d) {
     faq: (Array.isArray(d.faq) ? d.faq : []).map((f) => ({ q: str(f?.q), a: str(f?.a) })).filter((f) => f.q && f.a).slice(0, 6),
     facts_heading: str(d.facts_heading),
     facts: (Array.isArray(d.facts) ? d.facts : []).map((f) => ({ claim: str(f?.claim), source_url: str(f?.source_url), source_name: str(f?.source_name) })).filter((f) => f.claim && /^https:\/\//.test(f.source_url)).slice(0, 4),
+    ...(str(d.language) ? { language: primaryLang(d.language) || str(d.language) } : {}),
     ...(Array.isArray(d.rivals) ? { rivals: [...new Set(d.rivals.map(str).filter(Boolean))].slice(0, 8) } : {}),
   };
   if (!(out.h1 && out.direct_answer && out.sections.length && out.faq.length)) return null;
@@ -395,6 +398,7 @@ export async function build(cfg, { mode, rules, now = new Date(), fetchImpl = fe
   const queue = targets.filter((t) => !taken.has(keyOf(t.query)) && !recentlyDropped.has(keyOf(t.query)) && !offLanguage(cfg, t.query));
   const index = buildIndex(cfg, { withText: true });
   const corpus = corpusFor(cfg, index, book);
+  const inLang = (lang) => (p) => (p.lang || siteLang(cfg)) === lang;
   const answers = engineAnswers(cfg, L, book);
   const sw = siteWordsOf(cfg);
   const menu = menuRoutes(cfg);
@@ -424,7 +428,7 @@ export async function build(cfg, { mode, rules, now = new Date(), fetchImpl = fe
     if (made() >= result.quota || result.attempted >= result.quota * 2 + 2 || considered >= result.quota * 6 + 10) break;
     considered++;
     // Distinct intent gate, before any model call: same intent as an existing page -> strengthen brief.
-    const pre = matchIntent(cfg, target.query, corpus);
+    const pre = matchIntent(cfg, target.query, corpus) || rankedOwnPage(cfg, target, corpus);
     if (pre) { redirectToStrengthen(L, book, target, pre, { today, stage: 'search', frozen, cfg }); if (frozen) result.skipped_same_intent = (result.skipped_same_intent || 0) + 1; else result.redirected++; continue; }
     if (pastSoft()) { notes.push(`NAMED NOTE [RUN_TIME_BUDGET] BUILD stopped at the run's time budget after ${result.attempted} search(es); the rest stay queued for the next run`); break; }
     result.attempted++;
@@ -435,7 +439,7 @@ export async function build(cfg, { mode, rules, now = new Date(), fetchImpl = fe
     if (fs.existsSync(path.join(cfg.root, rel)) || (appr && fs.existsSync(path.join(cfg.root, appr.pending_dir, rel))) || isProtected(cfg, rel)) { book.dropped.push({ query: target.query, at: today, reason: 'path exists or is protected' }); why('path exists or is protected'); result.dropped++; continue; }
     const related = pickRelated(cfg, index, target.query, { n: 3 });
     const seed = lastProblems.get(keyOf(target.query)) || null;
-    let problems = null; let html = null; let draft = null; let gateNotes = []; let passing = null; let claimNotRead = null;
+    let problems = null; let html = null; let draft = null; let gateNotes = []; let passing = null; let claimNotRead = null; let wordless = null;
     for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
       const r = await chat({ cfg, messages: draftPrompt(cfg, target, related, problems || seed), fetchImpl });
       if (!r.ok) {
@@ -458,11 +462,16 @@ export async function build(cfg, { mode, rules, now = new Date(), fetchImpl = fe
       if (parsed?.skip) { problems = [`off-audience: ${String(parsed.skip).slice(0, 120)}`]; html = null; break; }
       draft = cleanDraft(parsed);
       if (!draft) { problems = ['the answer was not the JSON object asked for, with every key filled']; continue; }
+      // v1.28.0: a new page states its own language; unstated would render in the site's.
+      if (!draft.language) { draft = null; problems = ['the answer was not the JSON object asked for, with every key filled: "language" is missing']; continue; }
+      if (missingStrings(cfg, draft.language).length) { wordless = draft.language; draft = null; html = null; problems = null; break; }
       draft.meta_description = fitMeta(draft.meta_description);
       draft = await lengthenShort(draft, { cfg, chat, fetchImpl });
       const choosing = Boolean(target.comparison || target.seed);
       draft.facts = await verifyFacts(draft.facts, fetchImpl, choosing ? draft.rivals || [] : []);
-      html = render(cfg, { slug, draft, related: related.map((p) => ({ route: p.route, anchor: p.h1 || p.title })), published: today });
+      // A page links, and is linked from, pages in its own language only.
+      const own = draft.language === siteLang(cfg) && related.every(inLang(draft.language)) ? related : pickRelated(cfg, index.filter(inLang(draft.language)), target.query, { n: 3 });
+      html = render(cfg, { slug, draft, related: own.map((p) => ({ route: p.route, anchor: p.h1 || p.title })), published: today });
       // Distinct intent gate, after drafting: the H1 the model chose, and the answer it gave.
       const post = matchIntent(cfg, draft.h1, corpus) || matchAnswer(cfg, draft.direct_answer, answers);
       if (post) { draft = null; html = null; problems = null; target.__redirect = post; break; }
@@ -490,6 +499,15 @@ export async function build(cfg, { mode, rules, now = new Date(), fetchImpl = fe
       ({ html, draft, gateNotes } = passing); problems = []; delete target.__redirect;
     }
     if (target.__redirect) { const m = target.__redirect; delete target.__redirect; why('same intent as an existing page, so no new page'); redirectToStrengthen(L, book, target, m, { today, stage: 'draft', frozen, cfg }); if (frozen) result.skipped_same_intent = (result.skipped_same_intent || 0) + 1; else result.redirected++; continue; }
+    if (wordless) {
+      const msg = missingMessage(cfg, wordless);
+      book.dropped.push({ query: target.query, at: today, reason: msg });
+      why('the page is in a language with no words for the page template');
+      markSeed(L, cfg, target.query, { status: 'queued', at: today, reason: msg.slice(0, 200) });
+      notes.push(`NAMED STOP [LANGUAGE_STRINGS_MISSING] ${msg}; "${target.query}" was not written and BUILD stopped`);
+      result.dropped++;
+      return finish();
+    }
     if (claimNotRead && !html) {
       result.model_failed = (result.model_failed || 0) + 1; why('product check not read');
       notes.push(`BUILD: "${target.query}" not written: ${claimNotRead}; it stays queued for the next run`);
@@ -517,7 +535,7 @@ export async function build(cfg, { mode, rules, now = new Date(), fetchImpl = fe
     // Never an orphan: link the new page from up to N relevant existing pages
     // (not on a site whose published pages are frozen: those are never edited).
     const linkedFrom = [];
-    const hosts = frozen || appr ? [] : pickRelated(cfg, index, target.query, { n: cfg.related.max_pages_per_new_page, editable: true, menu });
+    const hosts = frozen || appr ? [] : pickRelated(cfg, index.filter(inLang(draft.language)), target.query, { n: cfg.related.max_pages_per_new_page, editable: true, menu });
     for (const h of hosts) {
       const file = path.join(cfg.root, h.rel);
       const before = fs.readFileSync(file, 'utf8');
@@ -547,10 +565,10 @@ export async function build(cfg, { mode, rules, now = new Date(), fetchImpl = fe
       if (result.held) { capState = recordHeld(capState, result.held, now); L.write('cap', capState); }
       notes.push(`BUILD held by the cap: ${live + result.published} live engine page(s), cap ${capState.max_live_pages} (${capState.reason}); ${result.held} more page(s) today would have gone over it, those searches stay queued`);
     }
-    if (result.skipped_same_intent) notes.push(`BUILD distinct gate: ${result.skipped_same_intent} search(es) had the same intent as an existing page and were skipped (published pages are frozen on this site, so no strengthen brief)`);
+    if (result.skipped_same_intent) notes.push(`BUILD distinct gate: ${result.skipped_same_intent} search(es) are already answered by an existing page and were skipped (published pages are frozen on this site, so no strengthen brief)`);
     if (frozen && result.published) notes.push(`BUILD: published pages are frozen on this site, so no existing page was edited to link the ${result.published} new page(s); link them from the site's own build or nav`);
     if (appr && result.queued) notes.push(`BUILD approval mode: ${result.queued} new page(s) written to the owners' queue (${appr.pending_dir}); none goes live until its slug is approved in ${appr.approvals_file}`);
-    if (result.redirected) notes.push(`BUILD distinct gate: ${result.redirected} search(es) had the same intent as an existing page and became strengthen briefs, not new pages (pages.json "redirected")`);
+    if (result.redirected) notes.push(`BUILD distinct gate: ${result.redirected} search(es) are already answered by an existing page (same intent, or the search data names it as ranking) and became strengthen briefs, not new pages (pages.json "redirected")`);
     L.write('pages', book);
     if (result.noted) notes.push(`BUILD gate notes (not blocking): ${result.noted} published page(s) are outside a length or style aim; each is listed under gate_notes in pages.json`);
     if (!made() && !result.stopped && result.quota) notes.push(`BUILD published 0 of quota ${result.quota}: ${result.dropped} draft(s) failed the gate and were dropped; ${result.model_failed || 0} got no answer from the free model and stay queued`);

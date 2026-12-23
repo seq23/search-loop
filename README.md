@@ -175,13 +175,27 @@ Her ruling, 3 Nov 2026: "we shouldnt be working hard to get from 10 to 1 and som
 
 Her ruling, 3 Nov 2026: the search loop publishes only distinct pages, under a per-site cap that grows with results. Five sites lost most of their Google exposure under thousands of near-identical template pages and recovered only after cutting to a few dozen to a few hundred distinct pages. This replaces the old fixed pace (10/day, +5/week, cap 30).
 
-**Distinct intent gate** (`src/distinct.mjs`). Before a search is drafted, and again on the draft's H1 and answer, it is compared with every page the site already has: page titles and H1s, the engine's own live question pages, and every URL in the site's `sitemap*.xml` files at the repo root (`distinct.sitemap_files` to name others; a named file that is missing or holds no URLs stops the run, v1.17.3). Same intent means: the same intent words after normalising (stop words, intent verbs like "how to / avoid / tips", plurals removed); a Jaccard overlap of those words of at least `distinct.jaccard` (0.6); every intent word of the shorter one (3+ words, `distinct.containment_min_words`) inside the longer (the template shape: "wedding budget spreadsheet" + "for a small wedding"); or, after drafting, a direct answer sharing at least `distinct.same_answer` (0.5) of its 3-word shingles with an engine page's. A match publishes nothing: the search becomes a **strengthen brief** for the existing URL (added to `targets.json` `strengthen`, and to an engine page's own strengthen queries) and is logged in `pages.json` `redirected` and the week report's `redirected` (query + URL + why).
+**Distinct intent gate** (`src/distinct.mjs`). Before a search is drafted, and again on the draft's H1 and answer, it is compared with every page the site already has: page titles and H1s, the engine's own live question pages, and every URL in the site's `sitemap*.xml` files at the repo root (`distinct.sitemap_files` to name others; a named file that is missing or holds no URLs stops the run, v1.17.3). Same intent means: the same intent words after normalising (stop words, intent verbs like "how to / avoid / tips", plurals removed); a Jaccard overlap of those words of at least `distinct.jaccard` (0.6); every intent word of the shorter one (3+ words, `distinct.containment_min_words`) inside the longer (the template shape: "wedding budget spreadsheet" + "for a small wedding"); or, after drafting, a direct answer sharing at least `distinct.same_answer` (0.5) of its 3-word shingles with an engine page's. A search whose own Search Console rows name one of the site's hand-written pages as already ranking (not the home page, a question hub or an engine page) counts as a match too (v1.28.0). A match publishes nothing: the search becomes a **strengthen brief** for the existing URL (added to `targets.json` `strengthen`, and to an engine page's own strengthen queries) and is logged in `pages.json` `redirected` and the week report's `redirected` (query + URL + why).
 
 **Outcome-gated cap** (`src/cap.mjs`, ledger `cap.json`). New pages publish only while the site's live engine pages are under `cap.max_live_pages`. Starting value: the site's setting, or by default the site's distinct live engine pages (near-twins count once), at least `cap.start_pages` (20). Once a week, before BUILD, the engine reads Google impressions from Search Console by date: the last 28 days (ending 3 days ago) against the 28 before. Beat them → the cap rises by `cap.grow_share` (10%); fell → it drops back by the same share (never under `cap.min_pages`, 10); flat → held. Impressions in the last 28 days with no rows before them (a site new to Google; Search Console omits days with no impressions) → the 28 before count as 0 and the cap rises. **No Search Console numbers → the cap holds** (no growth), with `NAMED NOTE [CAP_HELD_NO_DATA]` naming why. Every change is logged with its reason in `cap.json`. `cap.max_per_day` (10; 3 in `slow`) is a run guard for the shared free lanes, not a pace: it never grows. Searches the cap holds back stay queued and are counted in the report's `held_by_cap`.
 
 **Frozen published pages** (her ruling, 3 Nov 2026: Horse and Hicks). On `horselegalguide.com` and `hicksconsulting.org` (the `FROZEN_SITES` list in `src/config.mjs`, keyed by host so no caller changes), or any site with `published_pages_frozen: true`, the engine never modifies, redirects, merges, unpublishes or undoes an already-published page: no related links are inserted into existing pages, the 2/4/8-week checks record numbers but never strengthen, undo or merge, and a same-intent search is skipped (logged in `pages.json` `dropped`), never turned into a strengthen brief. New pages still publish under the site's approval rules.
 
 The week report says: `published`, `held_by_cap`, `redirected` (with the existing URLs), and `cap` (`max_live_pages`, `live`, `room`, `why`).
+
+## A page's own language sets its chrome (v1.28.0)
+
+A page's language is the one its own draft states (`"language"`, ISO 639-1; `eng` and `spa` are read as `en` and `es`), never guessed from words. A stated value that is not a code ("Spanish", "English") stops that page by name; only a missing one means the site's language. That language sets `<html lang>`, the headings, the published and updated dates, the breadcrumb, the structured data's `inLanguage`, the button and the site's header and footer.
+
+- **A new page** must state its language, or it is not published. A page saved before v1.28.0 states none and is in the site's `language` (default `en`), so it renders as before.
+- **Engine words:** `src/language.mjs` `STRINGS` has `en` and `es`. A new language is added there, in full.
+- **Site words:** `languages.<code>` in the site's config (below). Use the wording the site's own pages in that language already use. Legal or price lines are only written in a language once an approved version exists.
+- **Missing words never fall back to English.** BUILD drops the search and stops with `NAMED STOP [LANGUAGE_STRINGS_MISSING] no <code> words for: <every missing string>`; CHECK and REFRESH leave a live page whose language has no words exactly as it is and print the same line.
+- **Addresses:** accented letters keep their letter (`versículo` becomes `versiculo`), and the whole word `año`/`años` becomes `anio`/`anios`.
+- **Links:** an engine page links, and is linked from, pages in its own language only.
+- **hreflang:** the engine writes no `hreflang` tags: it writes one page per search, never a translated pair, and an alternate tag must name a real translated twin that links back ([Google: localized versions](https://developers.google.com/search/docs/specialty/international/localized-versions)).
+
+To move a page already live: add `"language"` to its `data/search-loop/drafts/<slug>.json`, add `languages.<code>` to the config, and re-render it.
 
 ## How a site adopts it
 
@@ -192,6 +206,8 @@ The week report says: `published`, `held_by_cap`, `redirected` (with the existin
 | `schema` | yes | `"search-loop-config-v1"` |
 | `site`, `base_url`, `site_name` | yes | id, `https://host` (no trailing slash), the brand every title names |
 | `audience`, `voice`, `topics[]` | yes | from the site's brain (`~/Brains/<slug>.md`) |
+| `language` | no | the site's own language code (default `en`); a page with no language of its own is in this one (v1.28.0) |
+| `languages.<code>` | no | for a page in another language: `{action: {label, url}, home_url, section_url, header_html, footer_html, section_name}`. `header_html`/`footer_html` are needed when `template` has them. See **A page's own language** below |
 | `action.label`, `action.url` | yes | the site's one action; every page ends in it |
 | `allowed_link_targets[]` | yes | origins pages may link to (e.g. velocity → canonical) |
 | `output.dir`, `output.format`, `output.url_prefix` | yes | where pages go: `dir-index` (`x/index.html`) or `html-file` (`x.html`) |
@@ -292,6 +308,7 @@ jobs:
 | `ZERO_PUBLISHED` | 4 | BUILD had room and made no page, 2 runs in a row | fix the top drop reason the line names (site config or engine) |
 | `PUSH_CONFLICT` / `PUSH_FAILED` | 9 | ledger and pages not pushed | see above |
 | `RUN_HUNG` | 9 | watchdog at 55 min | read the `progress` lines |
+| `LANGUAGE_STRINGS_MISSING` | 0 (note) | a page's language has no words for the template; that page was not written or changed | add the strings the line names: `languages.<code>` in the site's config, or `STRINGS.<code>` in `src/language.mjs` |
 
 ### Short answers get one rewrite before the gate (v1.22.0)
 

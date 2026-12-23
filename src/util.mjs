@@ -49,8 +49,12 @@ export function isoWeek(now = new Date()) {
 
 export const daysBetween = (a, b) => Math.floor((new Date(b) - new Date(a)) / DAY_MS);
 
+// An accent is folded, never turned into a space: "versículo" is versiculo, not "vers culo"
+// (that split word became a live page address on peacebestillapp.com). NFD also covers text that
+// arrives with the accent as its own character.
+const fold = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 export function norm(q) {
-  return String(q || '').toLowerCase().replace(/[’']/g, '').replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+  return fold(String(q || '')).toLowerCase().replace(/[’']/g, '').replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
 const STOP = new Set('a an the and or of to for in on at is are be with my your i you me do does how what why when can should vs best way ways it this that from by as'.split(' '));
@@ -77,7 +81,8 @@ export function fixQuestionWord(q) {
 }
 
 export function slugify(q, max = 70) {
-  const s = fixQuestionWord(q).replace(/\s+/g, '-');
+  // "año" folds to a word no address should carry: it is written "anio".
+  const s = fixQuestionWord(q).replace(/(^| )ano(s?)(?= |$)/g, '$1anio$2').replace(/\s+/g, '-');
   return s.length <= max ? s : s.slice(0, max).replace(/-[^-]*$/, '');
 }
 

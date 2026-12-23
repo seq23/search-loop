@@ -22,6 +22,7 @@ import { daysBetween, sha256, fetchText, norm, contentWords, pastSoft, progress 
 import { render, relatedLinksOf, draftDrift, EDITED_PAGE } from './render.mjs';
 import { gate } from './gate.mjs';
 import { parseJsonAnswer } from './llm.mjs';
+import { languageName, pageLang, wordless } from './language.mjs';
 
 export const MIN_DAYS = 30;
 export const PACE_DAYS = 45;
@@ -89,7 +90,7 @@ async function draftEntry(cfg, chat, fetchImpl, draft, query) {
   for (let attempt = 0; attempt < 2; attempt++) {
     const r = await chat({ cfg, fetchImpl, maxTokens: 600, messages: [
       { role: 'system', content: `You add one FAQ entry to a page for ${cfg.site_name}. Use ONLY facts the page states. No new numbers, prices, names, links, statistics, reviews, credentials or promises. Return ONLY JSON {"q":"...?","a":"40-60 words"}.` },
-      { role: 'user', content: `Real search people typed: "${query}". Write the question in natural English, keeping the search's words, and answer it from this page only.${problems.length ? ` Your last draft was refused: ${problems.join('; ')}.` : ''}\n\nPAGE:\n${[draft.h1, draft.direct_answer, ...(draft.sections || []).flatMap((s) => [s.heading, ...(s.paragraphs || [])]), ...(draft.facts || []).map((f) => f.claim)].join('\n').slice(0, 6000)}` },
+      { role: 'user', content: `Real search people typed: "${query}". Write the question in natural ${languageName(pageLang(cfg, draft))}, keeping the search's words, and answer it from this page only.${problems.length ? ` Your last draft was refused: ${problems.join('; ')}.` : ''}\n\nPAGE:\n${[draft.h1, draft.direct_answer, ...(draft.sections || []).flatMap((s) => [s.heading, ...(s.paragraphs || [])]), ...(draft.facts || []).map((f) => f.claim)].join('\n').slice(0, 6000)}` },
     ] });
     if (!r.ok) return { stop: r.reason };
     const e = parseJsonAnswer(r.answer);
@@ -114,6 +115,7 @@ export async function refreshPages(cfg, L, live, { today, now = new Date(), rule
     res.checked++;
     if (!fs.existsSync(draftFile) || !fs.existsSync(file)) { p.refreshed = { at: today, changes: [], left: 'no saved draft or page file' }; continue; }
     const draft = JSON.parse(fs.readFileSync(draftFile, 'utf8'));
+    if (wordless(cfg, draft, p.route, notes)) continue;
     const drift = draftDrift(fs.readFileSync(file, 'utf8'), draft);
     if (drift.length) { p.refreshed = { at: today, changes: [], left: [`${EDITED_PAGE} (${drift[0]})`] }; notes.push(`REFRESH: ${p.route} ${EDITED_PAGE}`); continue; }
     const changes = []; const left = [];

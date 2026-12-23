@@ -2,6 +2,7 @@
 // pages on their topic; pages near page 1 are strengthened with a before/after
 // hash and an automatic undo if they get worse; 90 days with no impressions ->
 // merged into a stronger page with a 301.
+import { languageName, localize, pageLang, wordless } from './language.mjs';
 import fs from 'node:fs';
 import { seedBook, saveSeedBook, seedList, STRENGTHEN_TRIES } from './seeds.mjs';
 import { productBrief, productClaims, hasProduct, productName } from './product.mjs';
@@ -232,7 +233,12 @@ export function refreshAction(cfg, L, p, { today, notes = [] }) {
   if (!fs.existsSync(file)) return false;
   const before = fs.readFileSync(file, 'utf8');
   const cur = before.match(/<p class="site-action">[\s\S]*?<\/p>/i);
-  const want = actionLine(cfg);
+  // v1.28.0: the button of the language the page's own draft states.
+  const draftFile = path.join(L.dir, 'drafts', `${p.slug}.json`);
+  const record = fs.existsSync(draftFile) ? JSON.parse(fs.readFileSync(draftFile, 'utf8')) : null;
+  if (wordless(cfg, record, p.route, notes)) return false;
+  const own = localize(cfg, pageLang(cfg, record)).cfg;
+  const want = actionLine(own);
   if (!cur || cur[0] === want) return false;
   const html = before.replace(cur[0], want);
   const bh = sha256(before);
@@ -241,7 +247,7 @@ export function refreshAction(cfg, L, p, { today, notes = [] }) {
   fs.writeFileSync(file, html);
   p.hash = sha256(html);
   p.action_refreshed = { at: today, before_hash: bh, after_hash: p.hash };
-  notes.push(`action: ${p.route} now ends in the site's one action (${cfg.action.url})`);
+  notes.push(`action: ${p.route} now ends in the site's one action (${own.action.url})`);
   return true;
 }
 
@@ -260,6 +266,7 @@ export function reshape(cfg, L, p, { today, index = [], notes = [] }) {
   if (!Object.keys(gaps).length) return false;
   const left = (why) => { p.reshaped = { v: RESHAPE_VERSION, at: today, fixed: [], left: why }; notes.push(`reshape of ${p.route} left as it was: ${why.slice(0, 2).join('; ')}`); return false; };
   const saved = fs.existsSync(draftFile) ? JSON.parse(fs.readFileSync(draftFile, 'utf8')) : null;
+  if (saved && wordless(cfg, saved, p.route, notes)) return false;
   const gateOf = (h, facts) => gate({ query: p.query, html: h, facts, comparison: Boolean(p.comparison), rivals: saved?.rivals }, { cfg, corpus: index, selfRoute: p.route });
   let html; let next; let problems;
   if (Object.keys(gaps).join() === 'lead') {
@@ -311,6 +318,7 @@ async function strengthen(cfg, L, p, snap, { today, chat, fetchImpl, index, note
   const file = path.join(cfg.root, p.rel);
   if (!fs.existsSync(draftFile) || !fs.existsSync(file)) return { ok: false, why: 'missing', reason: 'no saved draft or page file to strengthen' };
   const draft = JSON.parse(fs.readFileSync(draftFile, 'utf8'));
+  if (wordless(cfg, draft, p.route, notes)) return { ok: false, why: 'wordless', reason: 'no words for the page language' };
   const drift = draftDrift(fs.readFileSync(file, 'utf8'), draft);
   if (drift.length) {
     const reason = `${EDITED_PAGE} (${drift[0]})`;
@@ -333,7 +341,7 @@ async function strengthen(cfg, L, p, snap, { today, chat, fetchImpl, index, note
   }
   const r = await chat({ cfg, fetchImpl, messages: [
     { role: 'system', content: `You improve one page for ${cfg.site_name}. Audience: ${cfg.audience}. Voice: ${cfg.voice}. Return ONLY JSON.` },
-    { role: 'user', content: `${ask}\nThe page is "${draft.h1}". Its sections: ${draft.sections.map((s) => s.heading).join(' | ')}.\nReturn {"sections":[{"heading":"a question from the searches not yet answered","paragraphs":["120-180 words"]}],"faq":[{"q":"...","a":"40-60 words"}]} with 1-2 new sections and 1 new FAQ. No statistics, named people, credentials, reviews or outcome promises.` },
+    { role: 'user', content: `${ask}${pageLang(cfg, draft) === 'en' ? '' : `\nWrite in ${languageName(pageLang(cfg, draft))}, the page's language.`}\nThe page is "${draft.h1}". Its sections: ${draft.sections.map((s) => s.heading).join(' | ')}.\nReturn {"sections":[{"heading":"a question from the searches not yet answered","paragraphs":["120-180 words"]}],"faq":[{"q":"...","a":"40-60 words"}]} with 1-2 new sections and 1 new FAQ. No statistics, named people, credentials, reviews or outcome promises.` },
   ] });
   if (!r.ok) { notes.push(`strengthen skipped for ${p.route}: ${r.reason}`); return { ok: false, why: 'model', reason: r.reason }; }
   const add = parseJsonAnswer(r.answer) || {};
@@ -417,6 +425,7 @@ export async function strengthenAiMisses(cfg, L, live, ai, { today, rules, mode,
     const r = await strengthen(cfg, L, p, { position }, { today, chat, fetchImpl, index, notes, target: { kind: 'ai_miss', ids: misses.map((m) => m.id), prompts: misses.map((m) => m.prompt), sources: misses.flatMap((m) => m.cited_sources), week: ai.week } });
     if (r.ok) { done++; out.strengthened++; out.pages.push(p.url); once('strengthened'); notes.push(`AI misses: strengthened ${p.route} for ${misses.length} AI answer miss(es)`); }
     else if (r.why === 'model') later(`no free model answered (${r.reason})`);
+    else if (r.why === 'wordless') later(r.reason);
     else once('skipped', r.reason);
   }
   saveAiLedger(L, book);
@@ -485,7 +494,7 @@ export async function strengthenSeeds(cfg, L, live, { today, rules, mode, chat, 
     const position = g?.map?.get(p.url)?.position ?? null;
     const r = await strengthen(cfg, L, p, { position }, { today, chat, fetchImpl, index, notes, target: { kind: 'seed', query: wanted.get(key).query, wants: wanted.get(key).wants } });
     if (r.ok) { done++; out.strengthened++; out.pages.push(p.url); book.seeds[key] = { ...rec, status: 'strengthened', at: today, url: p.url, route: p.route, reason: undefined }; notes.push(`seeds: strengthened ${p.route} for "${wanted.get(key).query}"`); continue; }
-    if (r.why === 'model') { later(`waits: ${r.reason}`); continue; }
+    if (r.why === 'model' || r.why === 'wordless') { later(`waits: ${r.reason}`); continue; }
     if (r.why === 'nothing' || r.why === 'edited' || r.why === 'missing') { book.seeds[key] = { ...rec, status: 'answered_by', at: today, url: p.url, route: p.route, reason: r.reason }; continue; }
     const tries = (rec.tries || 0) + 1;
     book.seeds[key] = tries >= STRENGTHEN_TRIES ? { ...rec, status: 'answered_by', at: today, url: p.url, route: p.route, tries, reason: `${STRENGTHEN_TRIES} strengthens failed the gate (${r.reason}); the page stays as it was and answers the seed` } : { ...rec, tries, reason: `strengthen try ${tries} of ${STRENGTHEN_TRIES} failed: ${r.reason}` };
