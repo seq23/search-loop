@@ -9,7 +9,7 @@ import { norm, slugify } from '../src/util.mjs';
 import { primaryLang, pageLang, missingStrings } from '../src/language.mjs';
 import { checkConfig } from '../src/config.mjs';
 import { fixtureConfig } from '../src/fixture.mjs';
-import { rankedOwnPage } from '../src/distinct.mjs';
+import { rankedOwnPage, intentWords, sameIntent, matchIntent } from '../src/distinct.mjs';
 import { run } from '../bin/search-loop.mjs';
 
 const book = (root) => JSON.parse(fs.readFileSync(path.join(root, 'data/search-loop/pages.json'), 'utf8'));
@@ -116,4 +116,21 @@ test('a hub, a scheduled page, an engine page or another host is not "our page a
   assert.equal(hit('https://example.com/questions/a/', [at('/questions/a/', 'engine'), at('/questions/a/', 'page')]), null);
   assert.equal(hit('https://elsewhere.com/guides/a', [at('/guides/a', 'page')]), null);
   assert.equal(rankedOwnPage(cfg, { signals: {} }, []), null);
+});
+
+test('a one-digit number is part of the search: psalm 4 is not psalm 5 or psalm 23', () => {
+  const same = (a, b) => sameIntent(intentWords(a), intentWords(b));
+  assert.equal(same('salmo 4', 'salmo 5'), null);
+  assert.equal(same('salmo 4 explicacion', 'salmo 23 explicacion'), null);
+  assert.equal(same('salmo 4 explicacion', 'salmo 5 explicacion'), null);
+  assert.equal(same('salmo 4 explicacion', 'explicacion salmo 4').by, 'same wording');
+  const corpus = [{ route: '/questions/a/', url: 'https://x.test/questions/a/', kind: 'reserved', sets: [{ text: 'salmo 4 8 explicacion', words: intentWords('salmo 4 8 explicacion') }] }];
+  assert.equal(matchIntent({}, 'salmo 23 explicacion', corpus), null);
+  assert.equal(matchIntent({}, 'salmo 4 8 explicacion', corpus).by, 'same wording');
+});
+
+test('a lone digit on one side only changes nothing: no new near-twin of a page that names a duration', () => {
+  const page = intentWords('bible verses for sleep 8 hours');
+  assert.ok(sameIntent(intentWords('bible verses for sleep and rest'), page), 'the 8 made a near-twin look new');
+  assert.ok(sameIntent(page, intentWords('bible verses for sleep and rest')), 'the order of the two changes the answer');
 });

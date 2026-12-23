@@ -149,6 +149,8 @@ Search Readiness q1 (7 Nov 2026) sampled porchandparty901.com question pages wit
 - **The voice line is a style guide, never copy.** The draft prompt labels it so and asks for no repeated sentence or phrase.
 - **Releases tag themselves**: a merge titled `vX.Y.Z: …` is tagged and `v1` moved by the `release` job in `ci.yml`, after the check passes (`NAMED STOP [VERSION_MISMATCH]` if `package.json` disagrees).
 
+**v1.28.1: a one-digit number is part of the search.** The distinct-intent gate dropped one-character words, digits included, so "salmo 4" and "salmo 5" read as one search, and a reserved "salmo 4 8 explicacion" also stopped "salmo 23 explicacion". A one-digit number now counts when both searches name a number (with a number on one side only it is left out, as before, so "verses for sleep 8 hours" does not look different from "verses for sleep and rest"); single letters are still dropped. Longer searches that differ only in the number can still match on word overlap.
+
 ## Calendar slots, bylines and local pages (v1.5.0)
 
 For a site that already has an approved editorial calendar (Hicks, 3 Nov 2026), the engine's writer drafts the material for one slot and hands it back; it never publishes and never touches the ledger:

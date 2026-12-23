@@ -32,13 +32,20 @@ export { DISTINCT_DEFAULTS };
 // Place Recovery Services" would otherwise drop "recovery" from every query).
 export function siteWordsOf(cfg) { return new Set(contentWords(cfg.site_words || cfg.site_name || '')); }
 
-// Intent words: content words minus intent verbs and the site's own name, stemmed.
+// Intent words: content words minus intent verbs and the site's own name, stemmed. A single letter is
+// noise; a single digit is not ("salmo 4" and "salmo 5" are two searches), so digits stay.
 export function intentWords(text, siteWords = new Set()) {
-  return new Set(contentWords(text).filter((w) => !INTENT_VERBS.has(w) && !siteWords.has(w)).map(stem).filter((w) => w.length > 1));
+  return new Set(contentWords(text).filter((w) => !INTENT_VERBS.has(w) && !siteWords.has(w)).map(stem).filter((w) => w.length > 1 || /^\d$/.test(w)));
 }
+
+// A lone digit tells two searches apart only when both name a number: "salmo 4" is not "salmo 23",
+// while "verses for sleep 8 hours" stays the same search as "verses for sleep and rest".
+const numbered = (s) => [...s].some((w) => /^\d+$/.test(w));
+const withoutDigits = (s) => new Set([...s].filter((w) => !/^\d$/.test(w)));
 
 // Pure. a, b: intent-word sets. Returns { by, score } or null.
 export function sameIntent(a, b, th = DISTINCT_DEFAULTS) {
+  [a, b] = [numbered(b) ? a : withoutDigits(a), numbered(a) ? b : withoutDigits(b)];
   if (!a.size || !b.size) return null;
   let inter = 0; for (const w of a) if (b.has(w)) inter++;
   if (inter === a.size && inter === b.size) return { by: 'same wording', score: 1 };
