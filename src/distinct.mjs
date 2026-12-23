@@ -21,7 +21,7 @@
 // not one more near-twin.
 import fs from 'node:fs';
 import path from 'node:path';
-import { contentWords, shingles, jaccard, NamedStop, EXIT } from './util.mjs';
+import { contentWords, norm, shingles, jaccard, NamedStop, EXIT } from './util.mjs';
 import { INTENT_VERBS, stem } from './find.mjs';
 
 import { DISTINCT_DEFAULTS } from './defaults.mjs';
@@ -30,22 +30,31 @@ export { DISTINCT_DEFAULTS };
 // The brand words left out of intent comparisons: the site name's, or the
 // optional site_words string when the full name holds topic words ("Dianne's
 // Place Recovery Services" would otherwise drop "recovery" from every query).
-export function siteWordsOf(cfg) { return new Set(contentWords(cfg.site_words || cfg.site_name || '')); }
+// A one-digit number in the name ("Time-2-Read") is never a brand word by itself: it goes only where the
+// whole name is written ("time 2 read", "time2read"), so "grade 2" keeps its number.
+export function siteWordsOf(cfg) {
+  const name = cfg.site_words || cfg.site_name || '';
+  const words = new Set(contentWords(name).filter((w) => !/^\d$/.test(w)));
+  const parts = norm(name).split(' ');
+  if (parts.some((w) => /^\d$/.test(w))) words.name = new RegExp(`\\b${parts.join(' ?')}\\b`, 'g');
+  return words;
+}
 
 // Intent words: content words minus intent verbs and the site's own name, stemmed. A single letter is
 // noise; a single digit is not ("salmo 4" and "salmo 5" are two searches), so digits stay.
 export function intentWords(text, siteWords = new Set()) {
-  return new Set(contentWords(text).filter((w) => !INTENT_VERBS.has(w) && !siteWords.has(w)).map(stem).filter((w) => w.length > 1 || /^\d$/.test(w)));
+  const own = siteWords.name ? norm(text).replace(siteWords.name, ' ') : text;
+  return new Set(contentWords(own).filter((w) => !INTENT_VERBS.has(w) && !siteWords.has(w)).map(stem).filter((w) => w.length > 1 || /^\d$/.test(w)));
 }
 
-// A lone digit tells two searches apart only when both name a number: "salmo 4" is not "salmo 23",
-// while "verses for sleep 8 hours" stays the same search as "verses for sleep and rest".
-const numbered = (s) => [...s].some((w) => /^\d+$/.test(w));
-const withoutDigits = (s) => new Set([...s].filter((w) => !/^\d$/.test(w)));
+// A lone digit that only one side has counts only when the other side has a number of its own against it:
+// "salmo 4" is not "salmo 23", while "psalm 91 for sleeping 8 hours" is still "psalm 91 prayer for sleep".
+const hasOwnNumber = (a, b) => [...a].some((w) => /^\d+$/.test(w) && !b.has(w));
+const dropLoneDigits = (a, b) => (hasOwnNumber(b, a) ? a : new Set([...a].filter((w) => !/^\d$/.test(w) || b.has(w))));
 
 // Pure. a, b: intent-word sets. Returns { by, score } or null.
 export function sameIntent(a, b, th = DISTINCT_DEFAULTS) {
-  [a, b] = [numbered(b) ? a : withoutDigits(a), numbered(a) ? b : withoutDigits(b)];
+  [a, b] = [dropLoneDigits(a, b), dropLoneDigits(b, a)];
   if (!a.size || !b.size) return null;
   let inter = 0; for (const w of a) if (b.has(w)) inter++;
   if (inter === a.size && inter === b.size) return { by: 'same wording', score: 1 };
