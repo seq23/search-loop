@@ -71,7 +71,7 @@ export function rewrittenItems(parsed) {
   }
   return got;
 }
-const rewriteAsk = (items, refused = {}) => 'Rewrite each item below. For an item with unit "words" write 45-55 words; for unit "characters" write 125-155 characters (count them). Keep the same meaning and the same facts. Add no new number, price, date, name, promise or claim: explain, give the reason or the next step instead. Plain words.' + (Object.keys(refused).length ? ' Your last rewrite of some items was refused; each says why under "refused": fix exactly that.' : '') + ' Reply with only JSON: {"items":[{"id":"...","text":"..."}]}\n\n' + JSON.stringify({ items: items.map((it) => ({ ...it, ...(refused[it.id] ? { refused: refused[it.id] } : {}) })) });
+const rewriteAsk = (items, refused = {}) => 'Rewrite each item below. For an item with unit "words" write 5 sentences of 9 to 12 words each (45 to 60 words in all, count them); for unit "characters" write 125-155 characters (count them). Keep the same meaning and the same facts. Add no new number, price, date, name, promise or claim: explain, give the reason or the next step instead. Plain words.' + (Object.keys(refused).length ? ' Your last rewrite of some items was refused; each says why under "refused": fix exactly that. Where an item carries "previous", that is your last rewrite: keep it and add the sentences asked for, do not start again.' : '') + ' Reply with only JSON: {"items":[{"id":"...","text":"..."}]}\n\n' + JSON.stringify({ items: items.map((it) => ({ ...it, ...(refused[it.id] ? { refused: refused[it.id].why, ...(refused[it.id].previous ? { previous: refused[it.id].previous } : {}) } : {}) })) });
 export async function lengthenShort(draft, { cfg, chat, fetchImpl }) {
   if (!draft) return draft;
   const short = [];
@@ -94,7 +94,12 @@ export async function lengthenShort(draft, { cfg, chat, fetchImpl }) {
       const why = t ? rewriteVerdict(it.text, t, { chars: it.id === 'meta', known }) : 'no rewrite came back for this item';
       if (!why) { if (it.id === 'answer') out.direct_answer = t; else if (it.id === 'meta') out.meta_description = t; else out.faq[Number(it.id.slice(3))].a = t; continue; }
       progress('lengthen', `round ${round + 1}: ${it.id} kept as written (${why})`);
-      refused[it.id] = why; next.push(it);
+      // A rewrite that was only too short is handed back to be extended, with how many sentences to add: Llama 3.3 and Nemotron
+      // write about half the words asked for (20-38 of 45-55), and asking again from the original gave the same half.
+      const n = t ? wordCount(t) : 0;
+      const tooShort = it.id !== 'meta' && n > 0 && n < LENGTHEN_BAND[0];
+      refused[it.id] = tooShort ? { why: `${why}; add ${Math.ceil((LENGTHEN_BAND[0] - n) / 10) + 1} more plain sentences`, previous: t } : { why };
+      next.push(it);
     }
     todo = next;
   }
