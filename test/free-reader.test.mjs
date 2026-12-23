@@ -83,6 +83,24 @@ test('the OpenRouter request switches reasoning off (a thinking :free model othe
   assert.deepEqual(f.calls[0].body.reasoning, { enabled: false });
 });
 
+// The whole request, field by field (23 Dec 2026, after v1.18.0 silently dropped `reasoning` and nothing noticed for weeks):
+// a field added, dropped or changed here changes what every friend site's page-writing lane does, so it is pinned in full.
+test('the OpenRouter request body is exactly the pinned contract', async () => {
+  const f = net({ 'openrouter.ai': () => ok('an answer') });
+  const r = await freeRead({ kind: 4, messages: msgs, plan: PLAN(), fetchImpl: f, env: { OPENROUTER_API_KEY: 'k' }, maxTokens: 321, temperature: 0.25, ...quiet });
+  assert.equal(r.ok, true);
+  assert.equal(f.calls[0].url, 'https://openrouter.ai/api/v1/chat/completions');
+  assert.deepEqual(f.calls[0].body, {
+    model: 'or/a:free',
+    messages: msgs,
+    max_tokens: 321,
+    temperature: 0.25,
+    usage: { include: true },
+    reasoning: { enabled: false },
+    provider: { max_price: { prompt: 0, completion: 0 }, allow_fallbacks: true },
+  });
+});
+
 test('a per-minute 429 backs off and the next round answers', async () => {
   let n = 0; const waits = [];
   const f = net({ 'openrouter.ai': () => (++n <= 2 ? J(429, { error: { message: 'slow down' } }, { 'retry-after': '7' }) : ok('after backoff')) });
