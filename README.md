@@ -183,6 +183,19 @@ Her ruling, 3 Nov 2026: the search loop publishes only distinct pages, under a p
 
 The week report says: `published`, `held_by_cap`, `redirected` (with the existing URLs), and `cap` (`max_live_pages`, `live`, `room`, `why`).
 
+## A page's own language sets its chrome (v1.28.0)
+
+A page's language is the one its own draft states (`"language"`, ISO 639-1), never guessed from words. That language sets `<html lang>`, the headings, the published and updated dates, the breadcrumb, the structured data's `inLanguage`, the button and the site's header and footer.
+
+- **A new page** must state its language, or it is not published. A page saved before v1.28.0 states none and is in the site's `language` (default `en`), so it renders as before.
+- **Engine words:** `src/language.mjs` `STRINGS` has `en` and `es`. A new language is added there, in full.
+- **Site words:** `languages.<code>` in the site's config (below). Use the wording the site's own pages in that language already use. Legal or price lines are only written in a language once an approved version exists.
+- **Missing words never fall back to English.** BUILD drops the search and stops with `NAMED STOP [LANGUAGE_STRINGS_MISSING] no <code> words for: <every missing string>`; CHECK and REFRESH leave a live page whose language has no words exactly as it is and print the same line.
+- **Links:** an engine page links, and is linked from, pages in its own language only.
+- **hreflang:** the engine writes no `hreflang` tags: it writes one page per search, never a translated pair, and an alternate tag must name a real translated twin that links back ([Google: localized versions](https://developers.google.com/search/docs/specialty/international/localized-versions)).
+
+To move a page already live: add `"language"` to its `data/search-loop/drafts/<slug>.json`, add `languages.<code>` to the config, and re-render it.
+
 ## How a site adopts it
 
 1. **Config** — add `search-loop.config.json` at the repo root ([full example](examples/search-loop.config.json)):
@@ -192,6 +205,8 @@ The week report says: `published`, `held_by_cap`, `redirected` (with the existin
 | `schema` | yes | `"search-loop-config-v1"` |
 | `site`, `base_url`, `site_name` | yes | id, `https://host` (no trailing slash), the brand every title names |
 | `audience`, `voice`, `topics[]` | yes | from the site's brain (`~/Brains/<slug>.md`) |
+| `language` | no | the site's own language code (default `en`); a page with no language of its own is in this one (v1.28.0) |
+| `languages.<code>` | no | for a page in another language: `{action: {label, url}, home_url, section_url, header_html, footer_html, section_name}`. `header_html`/`footer_html` are needed when `template` has them. See **A page's own language** below |
 | `action.label`, `action.url` | yes | the site's one action; every page ends in it |
 | `allowed_link_targets[]` | yes | origins pages may link to (e.g. velocity → canonical) |
 | `output.dir`, `output.format`, `output.url_prefix` | yes | where pages go: `dir-index` (`x/index.html`) or `html-file` (`x.html`) |
@@ -292,6 +307,7 @@ jobs:
 | `ZERO_PUBLISHED` | 4 | BUILD had room and made no page, 2 runs in a row | fix the top drop reason the line names (site config or engine) |
 | `PUSH_CONFLICT` / `PUSH_FAILED` | 9 | ledger and pages not pushed | see above |
 | `RUN_HUNG` | 9 | watchdog at 55 min | read the `progress` lines |
+| `LANGUAGE_STRINGS_MISSING` | 0 (note) | a page's language has no words for the template; that page was not written or changed | add the strings the line names: `languages.<code>` in the site's config, or `STRINGS.<code>` in `src/language.mjs` |
 
 ### Short answers get one rewrite before the gate (v1.22.0)
 

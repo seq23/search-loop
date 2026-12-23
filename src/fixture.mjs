@@ -36,6 +36,7 @@ const para = (_topic, n, k) => PARAS[(n - 1) * 2 + k];
 
 export function fixtureDraft() {
   return {
+    language: 'en',
     h1: 'How do I plan my week as a busy founder?',
     title_lead: 'How to plan your week as a founder',
     meta_description: 'Plan your week by choosing three outcomes, blocking time for each, and reviewing on Friday. A simple routine busy founders can restart in two minutes.',

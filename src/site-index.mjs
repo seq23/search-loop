@@ -1,6 +1,7 @@
 // What the site already has: every HTML page's route, title, H1 and text.
 // Used to skip searches a page already answers, to pick internal links, to
 // place "Related questions" blocks and for the near-duplicate check.
+import { htmlLang } from './language.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { walkHtml, stripTags, shingles } from './util.mjs';
@@ -45,7 +46,7 @@ export function buildIndex(cfg, { withText = false } = {}) {
     let p;
     try { p = readPage(root, rel); } catch { continue; }
     if (p.noindex) continue;
-    const entry = { rel, route: servedRoute(cfg, p), title: p.title, h1: p.h1, canonical: p.canonical, protected: isProtected(cfg, rel) };
+    const entry = { rel, route: servedRoute(cfg, p), lang: htmlLang(p.html), title: p.title, h1: p.h1, canonical: p.canonical, protected: isProtected(cfg, rel) };
     if (withText) { entry.text = stripTags(p.html.replace(/<(nav|header|footer)[\s\S]*?<\/\1>/gi, ' ')); entry.sh = shingles(entry.text); }
     pages.push(entry);
   }

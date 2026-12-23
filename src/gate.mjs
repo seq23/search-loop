@@ -13,6 +13,7 @@
 //   than 25%, and wording/style rules (search-first title, site name once,
 //   "X is ..." answer, weak anchors). render.mjs fits the title
 //   and meta first, so most of these never fire.
+import { actionFor, htmlLang } from './language.mjs';
 import { stripTags, unescAttr, wordCount, shingles, jaccard, tokenOverlap } from './util.mjs';
 
 // Bumped whenever a gate change would let through a draft the old gate dropped
@@ -196,9 +197,10 @@ export function gateReport(page, ctx) {
   if (!art) p.push('d4 needs datePublished in structured data');
   else if (!text.includes(String(art.datePublished).slice(0, 10)) && !html.includes(`datetime="${String(art.datePublished).slice(0, 10)}`)) p.push('d4 published date is not visible on the page');
   // The site's one action, at the end.
-  const actionAbs = cfg.action.url.startsWith('/') ? cfg.action.url : cfg.action.url.replace(cfg.base_url, '');
+  const action = actionFor(cfg, htmlLang(page.html));
+  const actionAbs = action.url.startsWith('/') ? action.url : action.url.replace(cfg.base_url, '');
   const lastLink = unescAttr([...main.matchAll(/<a\s[^>]*href=["']([^"']+)["']/gi)].pop()?.[1] || '');
-  if (!(lastLink === cfg.action.url || lastLink === actionAbs || lastLink === cfg.base_url + actionAbs)) p.push(`action: the page must end in the site's one action (${cfg.action.url})`);
+  if (!(lastLink === action.url || lastLink === actionAbs || lastLink === cfg.base_url + actionAbs)) p.push(`action: the page must end in the site's one action (${action.url})`);
   // Sourced facts; nothing invented.
   // Page shape (v1.5.0): at least 2 distinct sources that answered 200, and at least one list or
   // table in the body itself (the sources and related blocks do not count).
@@ -226,7 +228,7 @@ export function gateReport(page, ctx) {
   // writes (ApprovalPrep: "... DIY Credit Letter Kit ($19 once)") and any literal own-offer text the
   // config declares in gate.own_prices are taken out before the price check, nothing wider.
   let prose = stripTags(main.replace(factsBlock, ' '));
-  for (const own of [cfg.action.label, ...(cfg.gate?.own_prices || [])]) if (own) prose = prose.split(String(own).replace(/\s+/g, ' ').trim()).join(' ');
+  for (const own of [action.label, ...(cfg.gate?.own_prices || [])]) if (own) prose = prose.split(String(own).replace(/\s+/g, ' ').trim()).join(' ');
   void factText;
   const sourced = (s) => verifiedFacts.some((f) => s.includes(f.claim.slice(0, 40)));
   const sentences = prose.split(/(?<=[.!?])\s+/);

@@ -1,6 +1,7 @@
 // Page HTML from a draft. One renderer; the gate reads what it writes.
 import { esc, norm } from './util.mjs';
 import { LIMITS } from './gate.mjs';
+import { STRINGS, htmlLang, localize, pageLang, primaryLang } from './language.mjs';
 
 const TITLE_SEP = ' — ';
 const reEsc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -53,8 +54,7 @@ export function fitMeta(m) {
   return ok(word) ? word : s;
 }
 
-const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-export const humanDate = (d) => { const [y, m, day] = d.split('-').map(Number); return `${day} ${MONTHS[m - 1]} ${y}`; };
+export const humanDate = (d, lang = 'en') => { const [y, m, day] = d.split('-').map(Number); const w = STRINGS[lang]; return w.date(day, w.months[m - 1], y); };
 
 export function pageUrl(cfg, slug) {
   return cfg.base_url + cfg.output.url_prefix + slug + (cfg.output.format === 'dir-index' ? '/' : '');
@@ -113,7 +113,8 @@ export function actionLine(cfg) {
   return `<p class="site-action"><a class="button" href="${esc(cfg.action.url)}">${esc(cfg.action.label)}</a></p>`;
 }
 
-export function render(cfg, { slug, draft, related = [], published, modified }) {
+export function render(siteCfg, { slug, draft, related = [], published, modified }) {
+  const { lang, words, cfg, homeHref, homeUrl, sectionUrl } = localize(siteCfg, pageLang(siteCfg, draft));
   const url = pageUrl(cfg, slug);
   const title = fitTitle(cfg, draft);
   draft = { ...draft, meta_description: fitMeta(draft.meta_description) };
@@ -121,14 +122,14 @@ export function render(cfg, { slug, draft, related = [], published, modified }) 
   const og = t.og_image || { url: `${cfg.base_url}/og.png`, width: 1200, height: 630 };
   const facts = (draft.facts || []).filter((f) => f.verified);
   const graph = [
-    { '@type': 'Article', '@id': `${url}#article`, headline: draft.h1, description: draft.meta_description, url, mainEntityOfPage: url, datePublished: published, dateModified: modified || published, inLanguage: 'en',
+    { '@type': 'Article', '@id': `${url}#article`, headline: draft.h1, description: draft.meta_description, url, mainEntityOfPage: url, datePublished: published, dateModified: modified || published, inLanguage: lang,
       author: cfg.author?.name ? { '@type': 'Person', name: cfg.author.name, ...(cfg.author.url ? { url: cfg.author.url } : {}) } : publisherNode(cfg),
       publisher: publisherNode(cfg),
       ...(facts.length ? { citation: facts.map((f) => f.source_url) } : {}) },
     { '@type': 'FAQPage', '@id': `${url}#faq`, mainEntity: draft.faq.map((f) => ({ '@type': 'Question', name: f.q, acceptedAnswer: { '@type': 'Answer', text: f.a } })) },
     { '@type': 'BreadcrumbList', itemListElement: [
-      { '@type': 'ListItem', position: 1, name: cfg.site_name, item: cfg.base_url + '/' },
-      { '@type': 'ListItem', position: 2, name: t.section_name || 'Questions', item: cfg.base_url + cfg.output.url_prefix },
+      { '@type': 'ListItem', position: 1, name: cfg.site_name, item: homeUrl },
+      { '@type': 'ListItem', position: 2, name: t.section_name || words.section, item: sectionUrl },
       { '@type': 'ListItem', position: 3, name: draft.h1, item: url },
     ] },
   ];
@@ -137,21 +138,21 @@ export function render(cfg, { slug, draft, related = [], published, modified }) 
   const list = /\bhow to\b/i.test(`${title} ${draft.h1}`) ? 'ol' : 'ul';
   const styles = (t.stylesheets || []).map((h) => `<link href="${esc(h)}" rel="stylesheet"/>`).join('');
   const body = [
-    `<nav aria-label="Breadcrumb" class="breadcrumb"><a href="/">${esc(cfg.site_name)}</a> › <span>${esc(draft.h1)}</span></nav>`,
+    `<nav aria-label="${words.breadcrumb}" class="breadcrumb"><a href="${esc(homeHref)}">${esc(cfg.site_name)}</a> › <span>${esc(draft.h1)}</span></nav>`,
     `<h1>${esc(draft.h1)}</h1>`,
     `<p class="direct-answer">${prose(cfg, draft.direct_answer)}</p>`,
-    `<p class="page-dates">Published <time datetime="${published}">${humanDate(published)}</time>${modified && modified !== published ? ` · Updated <time datetime="${modified}">${humanDate(modified)}</time>` : ''} · ${cfg.author?.name ? `By ${cfg.author.url ? `<a href="${esc(cfg.author.url)}">${esc(cfg.author.name)}</a>` : esc(cfg.author.name)}` : esc(cfg.publisher?.name || cfg.site_name)}</p>`,
+    `<p class="page-dates">${words.published} <time datetime="${published}">${humanDate(published, lang)}</time>${modified && modified !== published ? ` · ${words.updated} <time datetime="${modified}">${humanDate(modified, lang)}</time>` : ''} · ${cfg.author?.name ? `${words.by} ${cfg.author.url ? `<a href="${esc(cfg.author.url)}">${esc(cfg.author.name)}</a>` : esc(cfg.author.name)}` : esc(cfg.publisher?.name || cfg.site_name)}</p>`,
     ...draft.sections.map((s) => `<section><h2>${esc(s.heading)}</h2>${s.paragraphs.map((x) => `<p>${prose(cfg, x)}</p>`).join('')}${(s.bullets || []).length ? `<${list}>${s.bullets.map((b) => `<li>${prose(cfg, b)}</li>`).join('')}</${list}>` : ''}${s.table ? tableHtml(s.table) : ''}</section>`),
     ...(facts.length && draft.facts_heading ? [factsBlock(draft.facts_heading, facts)] : []),
-    `<section class="faq"><h2>Frequently asked questions</h2>${draft.faq.map((f) => `<h3>${esc(f.q)}</h3><p>${prose(cfg, f.a)}</p>`).join('')}</section>`,
+    `<section class="faq"><h2>${words.faq}</h2>${draft.faq.map((f) => `<h3>${esc(f.q)}</h3><p>${prose(cfg, f.a)}</p>`).join('')}</section>`,
     // v1.13.0: a draft with no model-written heading (older drafts) keeps its sources, below the
     // FAQ under a plain label, so no fixed heading sits in the middle of the page.
-    ...(facts.length && !draft.facts_heading ? [factsBlock('Sources', facts)] : []),
-    related.length ? `<section data-search-loop="related"><h2>Related questions</h2><ul>${related.map((r) => `<li><a href="${esc(r.route)}">${esc(r.anchor)}</a></li>`).join('')}</ul></section>` : '',
+    ...(facts.length && !draft.facts_heading ? [factsBlock(words.sources, facts)] : []),
+    related.length ? `<section data-search-loop="related"><h2>${words.related}</h2><ul>${related.map((r) => `<li><a href="${esc(r.route)}">${esc(r.anchor)}</a></li>`).join('')}</ul></section>` : '',
     actionLine(cfg),
   ].join('\n');
   return `<!DOCTYPE html>
-<html lang="en"><head>
+<html lang="${lang}"><head>
 <meta charset="utf-8"/><meta content="width=device-width,initial-scale=1" name="viewport"/>
 <title>${esc(title)}</title>
 <meta content="${esc(draft.meta_description)}" name="description"/>
@@ -162,7 +163,7 @@ export function render(cfg, { slug, draft, related = [], published, modified }) 
 ${styles}
 <script type="application/ld+json">${JSON.stringify({ '@context': 'https://schema.org', '@graph': graph })}</script>
 </head><body>
-${t.header_html || `<header class="site-header"><a href="/">${esc(cfg.site_name)}</a></header>`}
+${t.header_html || `<header class="site-header"><a href="${esc(homeHref)}">${esc(cfg.site_name)}</a></header>`}
 <main><article class="search-loop-page">
 ${body}
 </article></main>
@@ -182,7 +183,9 @@ export function withRelatedLink(html, { route, anchor }, max = 6) {
     if (items.length >= max) return html;
     return html.replace(m[0], m[0].replace('</ul>', `${li}</ul>`));
   }
-  const block = `${RELATED_START}<section class="search-loop-related"><h2>Related questions</h2><ul>${li}</ul></section>${RELATED_END}`;
+  const words = STRINGS[htmlLang(html) || 'en'];
+  if (!words) return null; // never an English block on a page in a language the engine has no words for
+  const block = `${RELATED_START}<section class="search-loop-related"><h2>${words.related}</h2><ul>${li}</ul></section>${RELATED_END}`;
   for (const anchorTag of ['</article>', '</main>', '</body>']) {
     const i = html.lastIndexOf(anchorTag);
     if (i >= 0) return html.slice(0, i) + block + html.slice(i);
@@ -205,7 +208,7 @@ const textOf = (h) => norm(unesc(h.replace(/<[^>]+>/g, ' ')));
 // v1.16.0: a section's comparison table (cleanDraft keeps only a real grid).
 export const tableHtml = (t) => `<div class="table-scroll" style="overflow-x:auto"><table><thead><tr>${t.columns.map((c) => `<th scope="col">${esc(c)}</th>`).join('')}</tr></thead><tbody>${t.rows.map((r) => `<tr>${r.map((c, i) => (i === 0 ? `<th scope="row">${esc(c)}</th>` : `<td>${esc(c)}</td>`)).join('')}</tr>`).join('')}</tbody></table></div>`;
 
-const TEMPLATE_HEADINGS = new Set(['Frequently asked questions', 'Related questions'].map(norm));
+const TEMPLATE_HEADINGS = new Set(Object.values(STRINGS).flatMap((w) => [w.faq, w.related]).map(norm));
 
 export const EDITED_PAGE = 'the page was edited after its draft was saved, so a re-render would undo that edit; left as it is';
 
@@ -237,6 +240,6 @@ export function draftDrift(html, draft) {
 export function withoutRelatedLink(html, route) {
   const re = new RegExp(`<li><a href="${route.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}">[\\s\\S]*?</a></li>`);
   let out = html.replace(re, '');
-  out = out.replace(new RegExp(`${RELATED_START}<section class="search-loop-related"><h2>Related questions</h2><ul></ul></section>${RELATED_END}`), '');
+  out = out.replace(new RegExp(`${RELATED_START}<section class="search-loop-related"><h2>(?:${Object.values(STRINGS).map((w) => w.related).join('|')})</h2><ul></ul></section>${RELATED_END}`), '');
   return out;
 }
