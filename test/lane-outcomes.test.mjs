@@ -61,6 +61,8 @@ test('a lane is dead only when 3+ counted calls and more than half were empty or
   assert.match(laneEmptyLine('heavenlyhello.co', { openrouter_free: o({ empty: 4, answered: 1 }) }), /^NAMED STOP \[LANE_EMPTY\] heavenlyhello\.co: openrouter_free answered 1 of 5 calls \(4 empty, 0 timed out, 0 errors\)/);
   assert.equal(laneCensus({}), 'none');
   assert.equal(laneCensus({ openrouter_free: o({ answered: 3, empty: 4 }) }), 'openrouter_free:3a/4e/0t/0x/0l');
+  assert.equal(laneCensus({ gemini_free: o({}), openrouter_free: o({ answered: 1 }) }), 'openrouter_free:1a/0e/0t/0x/0l', 'a lane that was only walked past is not listed');
+  assert.equal(laneCensus({ gemini_free: o({}) }), 'none');
   assert.ok(KNOWN.includes('LANE_EMPTY'), 'the stop reaches Open Loops through report-stops');
 });
 

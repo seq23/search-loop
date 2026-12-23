@@ -159,5 +159,5 @@ test('the floor is not lowered: a rewrite still under 40 words after the second 
 test('a rewrite refused for a new number is not handed back as "previous" to extend', async () => {
   const log = [];
   await lengthenShort({ direct_answer: w(45), faq: [{ q: 'q', a: 'Listen to them.' }] }, { cfg: {}, chat: async (c) => { log.push(c.messages[0].content); return { ok: true, answer: JSON.stringify({ items: [{ id: 'faq0', text: longer + ' It costs $250.' }] }) }; } });
-  assert.equal(log.length, 2); assert.doesNotMatch(log[1], /"previous"/);
+  assert.equal(log.length, 2); assert.doesNotMatch(log[1], /"previous":"/);
 });

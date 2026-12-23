@@ -26,7 +26,9 @@ export function deadLanes(outcomes) {
 
 /** One census field: `lanes=openrouter_free:3a/4e/0t/0x/0l,...` (answered/empty/timeout/error/limited), or `none`. */
 export function laneCensus(outcomes) {
-  const parts = Object.entries(outcomes || {}).map(([lane, o]) => `${lane}:${o.answered || 0}a/${o.empty || 0}e/${o.timeout || 0}t/${o.error || 0}x/${o.limited || 0}l`);
+  // A lane that was walked past (no key, closed for the day) has no outcome to count, so it is not listed.
+  const asked = (o) => (o.answered || 0) + (o.empty || 0) + (o.timeout || 0) + (o.error || 0) + (o.limited || 0) > 0;
+  const parts = Object.entries(outcomes || {}).filter(([, o]) => asked(o)).map(([lane, o]) => `${lane}:${o.answered || 0}a/${o.empty || 0}e/${o.timeout || 0}t/${o.error || 0}x/${o.limited || 0}l`);
   return parts.length ? parts.join(',') : 'none';
 }
 
