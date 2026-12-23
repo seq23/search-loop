@@ -7,7 +7,8 @@ import path from 'node:path';
 // 2 nothing checked / not recorded, 3 credential only the owner can fix,
 // 9 run did not complete, 75 could not verify.
 // ZERO_PUBLISHED (4): BUILD had room and made no page 2 runs in a row; red, but never 1 or 9, so the ledger is still committed.
-export const EXIT = { OK: 0, PROBLEMS: 1, NOTHING: 2, CREDENTIAL: 3, ZERO_PUBLISHED: 4, INCOMPLETE: 9, UNVERIFIED: 75 };
+// LANE_EMPTY (5): a model lane answered nothing usable (empty or timed out) on most of its calls; red, ledger committed.
+export const EXIT = { OK: 0, PROBLEMS: 1, NOTHING: 2, CREDENTIAL: 3, ZERO_PUBLISHED: 4, LANE_EMPTY: 5, INCOMPLETE: 9, UNVERIFIED: 75 };
 
 export class NamedStop extends Error {
   constructor(code, message, exit = EXIT.NOTHING) {

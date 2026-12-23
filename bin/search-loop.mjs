@@ -18,7 +18,8 @@ import { publishedFrozen } from '../src/config.mjs';
 import { NamedStop, EXIT, isoWeek, centralDate, writeJson, startClock, progress, runClock } from '../src/util.mjs';
 import { selfTest } from '../src/self-test.mjs';
 import { draftSlot } from '../src/slot.mjs';
-import { resetLanes, setEngineTier, noFreeModelStreak } from '../src/llm.mjs';
+import { resetLanes, setEngineTier, noFreeModelStreak, laneOutcomes } from '../src/llm.mjs';
+import { laneEmptyLine, laneCensus } from '../src/lane-outcomes.mjs';
 import { TIER_RULES } from '../src/tier.mjs';
 import { zeroPublishedStreak, zeroPublishedVerdict, zeroPublishedLine, seedFromPages } from '../src/zero-published.mjs';
 import crypto from 'node:crypto';
@@ -154,6 +155,11 @@ export async function run(opts) {
     zeroStop = zeroPublishedLine(cfg.site, zeroPublishedVerdict(did.build) === 'count' ? zp : null, { lanesOut });
     if (zeroStop) notes.push(zeroStop);
   }
+  // LANE_EMPTY (v1.29.0): a lane that answered nothing usable on most of its calls this run is red,
+  // however the other lanes did (a silent lane went unseen for weeks, 20 Dec 2026). Counts: free-reader.
+  const lanes = laneOutcomes();
+  const laneStop = laneEmptyLine(cfg.site, lanes);
+  if (laneStop) notes.push(laneStop);
   // Site files this run wrote, rewrote or removed: the caller runs the site's finishing step
   // when this is above 0 or could not be read (pages_written in --github-output).
   const out = path.resolve(root, opts['report-out'] || path.join(cfg.ledger_dir, 'search-loop-week.json'));
@@ -167,8 +173,8 @@ export async function run(opts) {
   const rp = checkReport(report);
   if (rp.length) throw new NamedStop('REPORT_SHAPE', rp.join('; '), EXIT.PROBLEMS);
   writeJson(out, report);
-  const census = `search-loop ${cfg.site}: mode=${mode} find=${did.find ? `${did.find.targets} targets${did.find.priority ? ` (${did.find.priority} priority)` : ''}` : 'skipped'} published=${did.build?.published ?? 0}/${did.build?.quota ?? 0} held_by_cap=${did.build?.held ?? 0} zero_published_runs=${zeroStreak?.runs ?? 0} redirected=${did.build?.redirected ?? 0} dropped=${did.build?.dropped ?? 0} related_links=${did.build?.related_links ?? 0} checked=${did.check?.checked ?? 0} measured=${did.check?.measured ?? 0} wins=${did.check?.wins ?? 0} strengthened=${did.check?.strengthened ?? 0} undone=${did.check?.undone ?? 0} merged=${did.check?.merged ?? 0} refreshed=${did.check?.refresh?.refreshed ?? 0}/${did.check?.refresh?.due ?? 0} indexnow=${did.check?.indexnow ?? 0} seeds=${typeof report.seeds === 'string' ? 'none' : `${report.seeds.configured}/built:${report.seeds.built.length}/strengthened:${report.seeds.strengthened.length}/answered:${report.seeds.answered_by.length}/refused:${report.seeds.refused.length}/queued:${report.seeds.queued.length}`} pages_written=${written.count ?? 'unknown'} ai_misses=${!ai ? 'skipped' : ai.ok ? `${ai.misses.length}/strengthened:${report.ai_misses.strengthened.length}/new:${report.ai_misses.new_candidates.length}/skipped:${report.ai_misses.skipped.length}/rejected:${report.ai_misses.rejected.length}` : 'could_not_tell'} report=${path.relative(root, out)}`;
-  return { report, census, nothing, mode, did, out, root, cfg, written, zeroStop };
+  const census = `search-loop ${cfg.site}: mode=${mode} find=${did.find ? `${did.find.targets} targets${did.find.priority ? ` (${did.find.priority} priority)` : ''}` : 'skipped'} published=${did.build?.published ?? 0}/${did.build?.quota ?? 0} held_by_cap=${did.build?.held ?? 0} zero_published_runs=${zeroStreak?.runs ?? 0} lanes=${laneCensus(lanes)} redirected=${did.build?.redirected ?? 0} dropped=${did.build?.dropped ?? 0} related_links=${did.build?.related_links ?? 0} checked=${did.check?.checked ?? 0} measured=${did.check?.measured ?? 0} wins=${did.check?.wins ?? 0} strengthened=${did.check?.strengthened ?? 0} undone=${did.check?.undone ?? 0} merged=${did.check?.merged ?? 0} refreshed=${did.check?.refresh?.refreshed ?? 0}/${did.check?.refresh?.due ?? 0} indexnow=${did.check?.indexnow ?? 0} seeds=${typeof report.seeds === 'string' ? 'none' : `${report.seeds.configured}/built:${report.seeds.built.length}/strengthened:${report.seeds.strengthened.length}/answered:${report.seeds.answered_by.length}/refused:${report.seeds.refused.length}/queued:${report.seeds.queued.length}`} pages_written=${written.count ?? 'unknown'} ai_misses=${!ai ? 'skipped' : ai.ok ? `${ai.misses.length}/strengthened:${report.ai_misses.strengthened.length}/new:${report.ai_misses.new_candidates.length}/skipped:${report.ai_misses.skipped.length}/rejected:${report.ai_misses.rejected.length}` : 'could_not_tell'} report=${path.relative(root, out)}`;
+  return { report, census, nothing, mode, did, out, root, cfg, written, zeroStop, laneStop, lanes };
 }
 
 // The step outputs the caller workflow reads. pages_written (v1.17.2) gates the site's finishing
@@ -230,6 +236,7 @@ export function exitFor(r) {
   // report and the job summary; this makes the run red with exit 4, which the workflow's commit
   // step does not skip, so the ledger lands first.
   if (r.zeroStop && !plan && !key) return Object.assign(new Error(r.zeroStop), { stopCode: 'ZERO_PUBLISHED', code: EXIT.ZERO_PUBLISHED });
+  if (r.laneStop && !plan && !key) return Object.assign(new Error(r.laneStop), { stopCode: 'LANE_EMPTY', code: EXIT.LANE_EMPTY });
   if (r.nothing && r.mode !== 'off') return new NamedStop('NOTHING_DONE', 'no search was found, no page built and no page checked this run; the report above says which source was not read', EXIT.NOTHING);
   return plan || key || null;
 }

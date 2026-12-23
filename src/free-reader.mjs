@@ -123,11 +123,33 @@ export function routeFor(plan, kind, tier) {
 // Per process: a lane whose day is used is closed for the run; a model that timed out with
 // its full turn is skipped for the run; a Gemini key that answered 429 cools for the plan's
 // cooldownMinutes. Tests call resetFreeReader().
-export const readerState = { closed: {}, slow: {}, keyCool: {}, keyDead: {}, cursor: 0, workersNeurons: 0, workersRun: 0, logged: new Set() };
+export const readerState = { closed: {}, slow: {}, keyCool: {}, keyDead: {}, cursor: 0, workersNeurons: 0, workersRun: 0, logged: new Set(), lanes: {} };
 export function resetFreeReader({ plan = false } = {}) {
-  Object.assign(readerState, { closed: {}, slow: {}, keyCool: {}, keyDead: {}, cursor: 0, workersNeurons: 0, workersRun: 0, logged: new Set() });
+  Object.assign(readerState, { closed: {}, slow: {}, keyCool: {}, keyDead: {}, cursor: 0, workersNeurons: 0, workersRun: 0, logged: new Set(), lanes: {} });
   if (plan) planCache = null;
 }
+
+// Per-lane outcome of every request this process made, so a lane that answers nothing is seen on the
+// run summary instead of only failing over (OpenRouter answered "" for weeks, 20 Dec 2026, unseen):
+// answered, empty (HTTP 200, no text), timeout, error (HTTP error, bad body), limited (429 / allowance;
+// the quota story, which NO_FREE_MODEL already names). "cut short by the call budget" says nothing about
+// the lane and is not counted.
+export const LANE_OUTCOMES = ['answered', 'empty', 'timeout', 'error', 'limited'];
+export function outcomeOfStatus(status) {
+  const s = String(status || '');
+  if (/^cut short/.test(s)) return null;
+  if (/^empty/.test(s)) return 'empty';
+  if (/^timeout/.test(s)) return 'timeout';
+  if (/429|allowance|quota/.test(s)) return 'limited';
+  return 'error';
+}
+function tally(lane, answered, newAttempts) {
+  const t = (readerState.lanes[lane] ||= Object.fromEntries(LANE_OUTCOMES.map((k) => [k, 0])));
+  if (answered) t.answered++;
+  for (const a of newAttempts) { if (a.lane !== lane) continue; const o = outcomeOfStatus(a.status); if (o) t[o]++; }
+}
+/** A copy of this process's per-lane outcome counts: { lane: { answered, empty, timeout, error, limited } }. */
+export const laneOutcomes = () => Object.fromEntries(Object.entries(readerState.lanes).map(([k, v]) => [k, { ...v }]));
 
 const defaultLog = (line) => process.stderr.write(`free-read: ${line}\n`);
 
@@ -359,7 +381,9 @@ export async function freeRead({
       if (s.skip) { logOnce(ctx, `skip:${id}:${s.lane}`, `${s.lane} skipped (${s.skip}); next ${next}`); continue; }
       if (readerState.closed[s.lane]) continue;
       if (clock() >= end) break;
+      const seen = attempts.length;
       const r = await LANES[s.lane](ctx);
+      tally(s.lane, Boolean(r.ok), attempts.slice(seen));
       if (r.ok) return { ok: true, text: r.text, lane: s.lane, model: r.model, kind: id, attempts };
       if (r.missing) { missing[s.lane] = r.missing; readerState.closed[s.lane] = `not read: ${r.missing}`; }
       if (readerState.closed[s.lane]) logOnce(ctx, `closed:${s.lane}:${readerState.closed[s.lane]}`, `${s.lane} out (${readerState.closed[s.lane]}); next ${next}`);
