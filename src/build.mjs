@@ -13,7 +13,7 @@ import { gateReport, LIMITS, GATE_VERSION, rivalPattern } from './gate.mjs';
 import { centralDate, slugify, tokenOverlap, shingles, stripTags, sha256, fetchText, daysBetween, pastSoft, progress, wordCount } from './util.mjs';
 import { intentKey as keyOf } from './find.mjs';
 import { currentCap, liveEnginePages, recordHeld, CAP_DEFAULTS } from './cap.mjs';
-import { corpusFor, matchIntent, matchAnswer, engineAnswers, intentWords, siteWordsOf, answerShingles } from './distinct.mjs';
+import { corpusFor, matchIntent, rankedOwnPage, matchAnswer, engineAnswers, intentWords, siteWordsOf, answerShingles } from './distinct.mjs';
 import { isProtected, publishedFrozen, approvalOf } from './config.mjs';
 import { laneQueue, laneRatio } from './compete.mjs';
 import { productBrief, productClaims, hasProduct, productName } from './product.mjs';
@@ -203,7 +203,7 @@ export function cleanDraft(d) {
     faq: (Array.isArray(d.faq) ? d.faq : []).map((f) => ({ q: str(f?.q), a: str(f?.a) })).filter((f) => f.q && f.a).slice(0, 6),
     facts_heading: str(d.facts_heading),
     facts: (Array.isArray(d.facts) ? d.facts : []).map((f) => ({ claim: str(f?.claim), source_url: str(f?.source_url), source_name: str(f?.source_name) })).filter((f) => f.claim && /^https:\/\//.test(f.source_url)).slice(0, 4),
-    ...(primaryLang(d.language) ? { language: primaryLang(d.language) } : {}),
+    ...(str(d.language) ? { language: primaryLang(d.language) || str(d.language) } : {}),
     ...(Array.isArray(d.rivals) ? { rivals: [...new Set(d.rivals.map(str).filter(Boolean))].slice(0, 8) } : {}),
   };
   if (!(out.h1 && out.direct_answer && out.sections.length && out.faq.length)) return null;
@@ -428,7 +428,7 @@ export async function build(cfg, { mode, rules, now = new Date(), fetchImpl = fe
     if (made() >= result.quota || result.attempted >= result.quota * 2 + 2 || considered >= result.quota * 6 + 10) break;
     considered++;
     // Distinct intent gate, before any model call: same intent as an existing page -> strengthen brief.
-    const pre = matchIntent(cfg, target.query, corpus);
+    const pre = matchIntent(cfg, target.query, corpus) || rankedOwnPage(cfg, target, corpus);
     if (pre) { redirectToStrengthen(L, book, target, pre, { today, stage: 'search', frozen, cfg }); if (frozen) result.skipped_same_intent = (result.skipped_same_intent || 0) + 1; else result.redirected++; continue; }
     if (pastSoft()) { notes.push(`NAMED NOTE [RUN_TIME_BUDGET] BUILD stopped at the run's time budget after ${result.attempted} search(es); the rest stay queued for the next run`); break; }
     result.attempted++;
@@ -565,10 +565,10 @@ export async function build(cfg, { mode, rules, now = new Date(), fetchImpl = fe
       if (result.held) { capState = recordHeld(capState, result.held, now); L.write('cap', capState); }
       notes.push(`BUILD held by the cap: ${live + result.published} live engine page(s), cap ${capState.max_live_pages} (${capState.reason}); ${result.held} more page(s) today would have gone over it, those searches stay queued`);
     }
-    if (result.skipped_same_intent) notes.push(`BUILD distinct gate: ${result.skipped_same_intent} search(es) had the same intent as an existing page and were skipped (published pages are frozen on this site, so no strengthen brief)`);
+    if (result.skipped_same_intent) notes.push(`BUILD distinct gate: ${result.skipped_same_intent} search(es) are already answered by an existing page and were skipped (published pages are frozen on this site, so no strengthen brief)`);
     if (frozen && result.published) notes.push(`BUILD: published pages are frozen on this site, so no existing page was edited to link the ${result.published} new page(s); link them from the site's own build or nav`);
     if (appr && result.queued) notes.push(`BUILD approval mode: ${result.queued} new page(s) written to the owners' queue (${appr.pending_dir}); none goes live until its slug is approved in ${appr.approvals_file}`);
-    if (result.redirected) notes.push(`BUILD distinct gate: ${result.redirected} search(es) had the same intent as an existing page and became strengthen briefs, not new pages (pages.json "redirected")`);
+    if (result.redirected) notes.push(`BUILD distinct gate: ${result.redirected} search(es) are already answered by an existing page (same intent, or the search data names it as ranking) and became strengthen briefs, not new pages (pages.json "redirected")`);
     L.write('pages', book);
     if (result.noted) notes.push(`BUILD gate notes (not blocking): ${result.noted} published page(s) are outside a length or style aim; each is listed under gate_notes in pages.json`);
     if (!made() && !result.stopped && result.quota) notes.push(`BUILD published 0 of quota ${result.quota}: ${result.dropped} draft(s) failed the gate and were dropped; ${result.model_failed || 0} got no answer from the free model and stay queued`);

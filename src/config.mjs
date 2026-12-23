@@ -5,7 +5,7 @@ import { checkSeeds } from './seeds.mjs';
 import { checkProduct } from './product.mjs';
 import path from 'node:path';
 import { TIERS, tierRules } from './tier.mjs';
-import { missingStrings } from './language.mjs';
+import { missingStrings, primaryLang } from './language.mjs';
 import { CAP_DEFAULTS, DISTINCT_DEFAULTS, COMPETE_DEFAULTS } from './defaults.mjs';
 
 export const CONFIG_SCHEMA = 'search-loop-config-v1';
@@ -91,9 +91,10 @@ export function checkConfig(c) {
     need(c.allowed_link_targets.some((t) => abs.startsWith(t)), 'action.url must sit under one of allowed_link_targets');
   }
   // v1.28.0: every other language the site publishes in carries its own button, links and chrome.
+  need(c.language === undefined || primaryLang(c.language), `language: a language code such as "en" or "es", not "${c.language}"`);
   need(c.languages === undefined || (c.languages && typeof c.languages === 'object' && !Array.isArray(c.languages)), 'languages: { "es": { action: { label, url }, home_url, section_url, ... } }');
   for (const [code, own] of Object.entries(c.languages || {})) {
-    need(/^[a-z]{2,3}$/.test(code), `languages.${code}: a 2 or 3 letter lowercase language code`);
+    need(/^[a-z]{2,3}$/.test(code) && primaryLang(code) === code, `languages.${code}: a lowercase language code in its short form (en, es; not eng, spa)`);
     const missing = missingStrings(c, code);
     need(missing.length === 0, `languages.${code}: missing ${missing.join(', ')}`);
     const url = own?.action?.url;

@@ -21,19 +21,24 @@ export const STRINGS = {
   },
 };
 
+// The language code a value means: "es-MX" and "spa" are es, "eng" is en. '' when the value is not
+// a code ("Spanish").
 export const primaryLang = (x) => {
   const m = String(x ?? '').trim().match(/^([A-Za-z]{2,3})(?:[-_][A-Za-z0-9]{2,8})*$/);
-  return m ? m[1].toLowerCase() : '';
+  return m ? Intl.getCanonicalLocales(m[1])[0].split('-')[0] : '';
 };
+// What a record states: its code, else the words it wrote, so that an unreadable value stops by
+// name. Only an absent value means the site's language.
+const stated = (x) => primaryLang(x) || String(x ?? '').trim();
 export const siteLang = (cfg) => primaryLang(cfg.language) || 'en';
-export const pageLang = (cfg, record) => primaryLang(record?.language) || siteLang(cfg);
+export const pageLang = (cfg, record) => stated(record?.language) || siteLang(cfg);
 export const htmlLang = (html) => primaryLang((String(html).match(/<html\b[^>]*?\slang=["']?([A-Za-z0-9_-]+)/i) || [])[1]);
 
 // What a page in `lang` still needs before it can be written, by name. The site's own words
 // (button, home and section addresses, header, footer) live in config `languages.<code>`.
 export function missingStrings(cfg, lang) {
-  const code = primaryLang(lang) || siteLang(cfg);
-  const engine = STRINGS[code] ? [] : Object.keys(STRINGS.en).map((k) => `engine.${code}.${k}`);
+  const code = stated(lang) || siteLang(cfg);
+  const engine = Object.hasOwn(STRINGS, code) ? [] : Object.keys(STRINGS.en).map((k) => `engine.${code}.${k}`);
   if (code === siteLang(cfg)) return engine;
   const own = cfg.languages?.[code];
   const t = cfg.template || {};
@@ -54,13 +59,15 @@ export function wordless(cfg, record, route, notes) {
 // The language's English name, for a rewrite prompt.
 export const languageName = (lang) => new Intl.DisplayNames(['en'], { type: 'language' }).of(primaryLang(lang) || 'en');
 
-export const missingMessage = (cfg, lang) => `no ${primaryLang(lang) || siteLang(cfg)} words for: ${missingStrings(cfg, lang).join(', ')}`;
+export const missingMessage = (cfg, lang) => (stated(lang) && !primaryLang(lang)
+  ? `the page's language is written "${stated(lang)}", which is not a language code (a code is "en" or "es")`
+  : `no ${primaryLang(lang) || siteLang(cfg)} words for: ${missingStrings(cfg, lang).join(', ')}`);
 
 // The config as a page in `lang` sees it, with the engine's words for that language. In the site's
 // own language it is the config itself; otherwise the button, header, footer and section name are
 // the ones config gives for that language, never the site language's.
 export function localize(cfg, lang) {
-  const code = primaryLang(lang) || siteLang(cfg);
+  const code = stated(lang) || siteLang(cfg);
   if (missingStrings(cfg, code).length) throw new NamedStop('LANGUAGE_STRINGS_MISSING', missingMessage(cfg, code), EXIT.PROBLEMS);
   const words = STRINGS[code];
   if (code === siteLang(cfg)) {
