@@ -6,12 +6,13 @@
 // list of its own. No paid lane exists: a reported cost or a model off the plan throws
 // PaidCostError; when every lane is out the call returns NO_FREE_MODEL and the search stays
 // queued; a plan that cannot be read is MODEL_PLAN_UNREADABLE (nothing is generated).
-import { freeRead, resetFreeReader, readerState, LIMITS } from './free-reader.mjs';
+import { freeRead, resetFreeReader, readerState, laneOutcomes, LIMITS } from './free-reader.mjs';
 import { sleep, runClock, progress } from './util.mjs';
 
 export const ENGINE_KIND = '4';
 export { LIMITS };
 export const laneState = readerState;
+export { laneOutcomes };
 export function resetLanes() { resetFreeReader(); }
 // The site's tier for this process (one site per run). Set by run() from the config; "own" until then.
 let engineTier = 'own';
