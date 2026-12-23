@@ -122,3 +122,42 @@ test('the word band edges: 39 and 71 refused, 40 and 70 kept', () => {
   assert.equal(rewriteVerdict('It is a card.', w(70)), '');
   assert.match(rewriteVerdict('It is a card.', w(71)), /71 words/);
 });
+
+// Recorded shapes, not live calls: on 23 Dec 2026 the free Llama 3.3 70B and Nemotron answered the old "write 45-55 words"
+// ask with 20-27 words and a sentence-count ask with 28-38 (heavenlyhello.co dropped "b5 FAQ answer is 18-30 words" three
+// runs in a row). The stub below answers like that model: it writes ~7 words a sentence, and only extends when handed its own text back.
+const sevenWords = (k) => ['Sit', 'with', 'them', 'and', 'listen', 'closely', `now${'abcdefgh'[k % 8]}`].join(' ') + '.';
+const llamaStub = (log) => async (c) => {
+  const msg = c.messages[0].content; log.push(msg);
+  const payload = JSON.parse(msg.slice(msg.lastIndexOf('\n\n') + 2));
+  const items = payload.items.map((it) => {
+    const asked = /5 sentences/.test(msg);
+    if (it.previous) return { id: it.id, text: `${it.previous} ${sevenWords(1)} ${sevenWords(2)} ${sevenWords(3)}` }; // extends its own text
+    return { id: it.id, text: Array.from({ length: asked ? 5 : 3 }, (_, k) => sevenWords(k)).join(' ') }; // 35 words with the sentence ask, 21 without
+  });
+  return { ok: true, answer: JSON.stringify({ items }) };
+};
+
+test('a Llama-like model that writes half the words reaches the 40-word floor: sentence ask, then its own rewrite handed back to extend', async () => {
+  const log = [];
+  const out = await lengthenShort({ direct_answer: w(45), faq: [{ q: 'How do I help?', a: 'Listen to them.' }] }, { cfg: {}, chat: llamaStub(log) });
+  assert.equal(log.length, 2);
+  assert.match(log[0], /5 sentences of 9 to 12 words/);
+  assert.match(log[1], /"previous":"Sit with them/);
+  assert.match(log[1], /35 words, wanted 40-70; add 2 more plain sentences/);
+  const n = out.faq[0].a.split(/\s+/).length;
+  assert.ok(n >= 40 && n <= 70, `the answer is ${n} words`);
+  assert.equal(keepRewrite('Listen to them.', out.faq[0].a), true);
+});
+
+test('the floor is not lowered: a rewrite still under 40 words after the second ask keeps the original', async () => {
+  let n = 0;
+  const out = await lengthenShort({ direct_answer: w(45), faq: [{ q: 'q', a: 'Listen to them.' }] }, { cfg: {}, chat: async () => { n++; return { ok: true, answer: JSON.stringify({ items: [{ id: 'faq0', text: w(39) }] }) }; } });
+  assert.equal(n, 2); assert.equal(out.faq[0].a, 'Listen to them.');
+});
+
+test('a rewrite refused for a new number is not handed back as "previous" to extend', async () => {
+  const log = [];
+  await lengthenShort({ direct_answer: w(45), faq: [{ q: 'q', a: 'Listen to them.' }] }, { cfg: {}, chat: async (c) => { log.push(c.messages[0].content); return { ok: true, answer: JSON.stringify({ items: [{ id: 'faq0', text: longer + ' It costs $250.' }] }) }; } });
+  assert.equal(log.length, 2); assert.doesNotMatch(log[1], /"previous"/);
+});
