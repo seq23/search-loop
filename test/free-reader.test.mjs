@@ -76,6 +76,13 @@ test('every lane rate-limited for the day -> NO_FREE_MODEL, rate-limited, and no
   assert.equal(f.calls.filter((c) => c.url.includes('openrouter')).length, 1, 'a used-up day closes the lane at once');
 });
 
+test('the OpenRouter request switches reasoning off (a thinking :free model otherwise answers empty or times out)', async () => {
+  const f = net({ 'openrouter.ai': () => ok('an answer') });
+  const r = await freeRead({ kind: 4, messages: msgs, plan: PLAN(), fetchImpl: f, env: { OPENROUTER_API_KEY: 'k' }, ...quiet });
+  assert.equal(r.ok, true);
+  assert.deepEqual(f.calls[0].body.reasoning, { enabled: false });
+});
+
 test('a per-minute 429 backs off and the next round answers', async () => {
   let n = 0; const waits = [];
   const f = net({ 'openrouter.ai': () => (++n <= 2 ? J(429, { error: { message: 'slow down' } }, { 'retry-after': '7' }) : ok('after backoff')) });
