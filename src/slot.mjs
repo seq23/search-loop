@@ -51,7 +51,7 @@ Return JSON with exactly these keys:
  "title_lead": "25-45 characters: a whole-phrase short form of the full title for the browser tab, no site name",
  "meta_description": "${LIMITS.meta[0]}-${LIMITS.meta[1]} characters, the plain answer",
  "direct_answer": "${LIMITS.answer[0]}-${LIMITS.answer[1]} words that answer the question outright, first. The answer only: no disclaimer, no crisis line, no 'reading is not therapy' (the page shows its own note right after the answer)",
- "sections": [ {"heading": "a question a reader would ask about this exact topic, phrased as a question where natural", "paragraphs": ["90-160 words", "..."], "bullets": ["optional: 3-6 short list items"]} ],  // at least one section has "bullets"  // ${nSections} sections
+ "sections": [ {"heading": "a question a reader would ask about this exact topic, always phrased as a question ending in a question mark", "paragraphs": ["90-160 words", "..."], "bullets": ["optional: 3-6 short list items"]} ],  // at least one section has "bullets"  // ${nSections} sections
  "faq": [ {"q": "a related question specific to this title", "a": "${LIMITS.faqAnswer[0]}-${LIMITS.faqAnswer[1]} words"} ],  // exactly 4
  "facts": [ {"claim": "one checkable fact in one sentence", "source_url": "https URL of a specific public page that states it (government, university, professional body, major publication)", "source_name": "publisher name"} ]  // 3-4, specific to this topic
 }
