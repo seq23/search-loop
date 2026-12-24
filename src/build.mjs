@@ -176,9 +176,9 @@ Return JSON with exactly these keys:
  "meta_description": "${LIMITS.meta[0]}-${LIMITS.meta[1]} characters, plain answer to the search",
  "language": "the two-letter ISO 639-1 code of the language you wrote this page in, for example en or es",
  "direct_answer": "${LIMITS.answer[0]}-${LIMITS.answer[1]} words that answer the search outright and define it in the form '<subject> is ...'",
- "sections": [ {"heading": "a question people ask about this", "paragraphs": ["120-180 words", "..."], "bullets": ["optional: 3-6 short list items"]} ],  // 4-5 sections, 650+ words in total; at least one section has "bullets"
+ "sections": [ {"heading": "a question people ask about this, written as a full question ending in a question mark, never a statement or label", "paragraphs": ["120-180 words", "..."], "bullets": ["optional: 3-6 short list items"]} ],  // 4-5 sections, 650+ words in total; at least one section has "bullets"
  "faq": [ {"q": "a related question", "a": "${LIMITS.faqAnswer[0]}-${LIMITS.faqAnswer[1]} words"} ],  // exactly 4
- "facts_heading": "a short heading for the facts below, in the page's voice, that says what they help the reader do (for example 'Before you plan the food table'); never 'What the sources say', 'Sources' or 'Facts'",
+ "facts_heading": "a short question heading for the facts below, in the page's voice, ending in a question mark, that asks what they help the reader do (for example 'What should you check before you plan the food table?'); never 'What the sources say', 'Sources' or 'Facts'",
  "facts": [ {"claim": "one checkable fact, in one plain sentence, that this reader can act on for this search (a safety rule, a timing, a local rule or condition that changes their plan); never trivia such as which county a town is in or how big it is", "source_url": "https URL of the exact public page that states it (government, university, major publication)", "source_name": "publisher name"} ]  // 2-4, from at least 2 different sources${choosing ? ',\n "rivals": ["each other company, product or service the page names"]' : ''}
 }
 If this search does not fit the audience or the site (a different meaning of the words, someone else's brand), return {"skip":"why"} instead.
