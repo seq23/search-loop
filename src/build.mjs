@@ -2,6 +2,7 @@
 // once it passes the gate, only while the site is under its outcome-gated cap
 // (cap.mjs). A search with the same intent as an existing page becomes a
 // "strengthen <URL>" brief instead (distinct.mjs).
+import { googleBrake } from './brake.mjs';
 import { missingMessage, missingStrings, primaryLang, siteLang } from './language.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -293,6 +294,7 @@ export async function verifyFacts(facts, fetchImpl = fetch, rivals = []) {
   return facts;
 }
 
+const HARD_STOPS = ['FREE_MODEL_KEY_MISSING', 'FREE_MODEL_KEY_REFUSED', 'MODEL_PLAN_UNREADABLE', 'UNKNOWN_KIND'];
 // Today's per-run guard after the mode (normal: cap.max_per_day 10; slow: 3; off: 0).
 export function perDayLimit(cfg, rules) {
   if (!rules.build) return 0;
@@ -384,7 +386,23 @@ export async function build(cfg, { mode, rules, now = new Date(), fetchImpl = fe
   result.cap = { max_live_pages: capState.max_live_pages, live, room };
   result.quota = Math.min(dayLeft, room);
   if (!dayLeft) { notes.push(`BUILD: today's limit (${perDay}) already published`); return result; }
-  const targets = (L.read('targets', { targets: [] }).targets || []).filter((t) => t.kind === 'new');
+  const brake = googleBrake(book, today);
+  result.brake = { state: brake.state, judged: brake.judged, listed: brake.listed };
+  if (brake.state !== 'none') notes.push(`NAMED NOTE [GOOGLE_BRAKE] ${brake.reason}`);
+  if (!brake.left) { result.quota = 0; return result; }
+  result.quota = Math.min(result.quota, brake.left);
+  // v1.30.0: only a topic the relevance screen kept is ever written; a list saved by an older engine waits for the next FIND.
+  const list = L.read('targets', { targets: [] });
+  const targets = (list.targets || []).filter((t) => t.kind === 'new' && t.screened === true);
+  const unread = targets.length ? null : list.screen_not_read;
+  if (unread) {
+    // The same stops and notes a draft call that got no answer gives: a missing key is still a named stop, a used-up lane still a note.
+    why('no answer from the free model');
+    if (HARD_STOPS.includes(unread.stop)) { notes.push(`NAMED STOP [${unread.stop}] ${unread.reason}; BUILD wrote nothing, CHECK and the report still run`); result.stopped = unread.stop; return result; }
+    notes.push('NAMED NOTE [TOPIC_CHECK_NOT_READ] the topic check could not run, so no page is written today; FIND tries again on the next daily run');
+    if (unread.rate_limited || unread.stop === 'NO_FREE_MODEL') { result.lanes_out = unread.reason; result.mode = 'slow'; notes.push(`NAMED NOTE [FREE_MODEL_RATE_LIMITED] the free model route is rate-limited or exhausted (${unread.reason}); this run dropped itself to slow for today`); result.quota = Math.min(result.quota, Math.max(0, 3 - publishedToday)); }
+    return result;
+  }
   if (!targets.length) { why('NO_TARGETS: FIND has queued no new search'); notes.push('NAMED STOP [NO_TARGETS] FIND has produced no new searches to build; the next weekly FIND refills the list'); return result; }
   const taken = new Set(book.pages.map((p) => keyOf(p.query)));
   // A gate drop (reason is the gate's problem list) recorded under an older gate is
@@ -449,7 +467,7 @@ export async function build(cfg, { mode, rules, now = new Date(), fetchImpl = fe
       const r = await chat({ cfg, messages: draftPrompt(cfg, target, related, problems || seed), fetchImpl });
       if (!r.ok) {
         if (r.stop === 'MODEL_TIME_BUDGET') { why('the run time budget was used before a model answered'); result.model_failed = (result.model_failed || 0) + 1; notes.push(`NAMED NOTE [RUN_TIME_BUDGET] ${r.reason}`); return finish(); }
-        if (['FREE_MODEL_KEY_MISSING', 'FREE_MODEL_KEY_REFUSED', 'MODEL_PLAN_UNREADABLE', 'UNKNOWN_KIND'].includes(r.stop)) { notes.push(`NAMED STOP [${r.stop}] ${r.reason}; BUILD wrote nothing, CHECK and the report still run`); why(`${r.stop}: no model key or plan`); result.stopped = r.stop; return finish(); }
+        if (HARD_STOPS.includes(r.stop)) { notes.push(`NAMED STOP [${r.stop}] ${r.reason}; BUILD wrote nothing, CHECK and the report still run`); why(`${r.stop}: no model key or plan`); result.stopped = r.stop; return finish(); }
         failsInRow++;
         if (r.rateLimited || r.stop === 'NO_FREE_MODEL') {
           result.lanes_out = String(r.reason).slice(0, 400);

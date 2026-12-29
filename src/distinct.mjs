@@ -44,8 +44,12 @@ export function siteWordsOf(cfg) {
 // noise; a single digit is not ("salmo 4" and "salmo 5" are two searches), so digits stay.
 export function intentWords(text, siteWords = new Set()) {
   const own = siteWords.name ? norm(text).replace(siteWords.name, ' ') : text;
-  return new Set(contentWords(own).filter((w) => !INTENT_VERBS.has(w) && !siteWords.has(w)).map(stem).filter((w) => w.length > 1 || /^\d$/.test(w)));
+  const words = contentWords(own).filter((w) => !INTENT_VERBS.has(w) && !siteWords.has(w));
+  // v1.30.0: a file format is not a second search ("weekly planner pdf" = "weekly planner printable").
+  const topic = words.filter((w) => !FORMAT_WORDS.has(w));
+  return new Set((topic.length >= 2 ? topic : words).map(stem).filter((w) => w.length > 1 || /^\d$/.test(w)));
 }
+const FORMAT_WORDS = new Set(['pdf', 'printable', 'printables', 'docx', 'download', 'downloadable']);
 
 // A lone digit that only one side has counts only when the other side has a number of its own against it:
 // "salmo 4" is not "salmo 23", while "psalm 91 for sleeping 8 hours" is still "psalm 91 prayer for sleep".

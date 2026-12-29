@@ -1,4 +1,5 @@
 // v1.6.0 competition lanes: each test fails on v1.5.1 (no lanes, competition never read).
+import { keepAll } from './harness.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -35,7 +36,7 @@ function fakeFetch({ calls = [], brave = null } = {}) {
   };
 }
 const tmp = () => fixtureConfig(fs.mkdtempSync(path.join(os.tmpdir(), 'slc-')));
-const noScreen = async () => ({ ok: false, reason: 'screen off in test' });
+const noScreen = async ({ messages }) => keepAll(messages);
 const readTargets = (cfg) => JSON.parse(fs.readFileSync(path.join(cfg.root, 'data/search-loop/targets.json'))).targets;
 
 const DIRS = ['psychologytoday.com', 'zocdoc.com', 'yelp.com', 'thumbtack.com', 'angi.com', 'reddit.com', 'quora.com', 'healthgrades.com', 'yellowpages.com', 'bbb.org'];

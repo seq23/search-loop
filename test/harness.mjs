@@ -49,7 +49,16 @@ export function fakeFetch({ gscRows = [], pageRows = [], dateRows = [], cmpRows 
   };
 }
 
+// The topic check (find.mjs relevanceScreen), answered "keep all": the practice site offers what it is asked about.
+export const keepAll = (messages) => {
+  const text = messages.map((m) => m.content).join('\n');
+  if (!/You screen search queries/.test(text)) return null;
+  const n = (text.split('Queries:\n')[1] || '').split('\n').filter((l) => /^\d+\. /.test(l)).length;
+  return { ok: true, answer: JSON.stringify({ keep: Array.from({ length: n }, (_, i) => i), comparison: [] }) };
+};
+
 export const goodChat = (calls = []) => async ({ messages }) => {
+  const screen = keepAll(messages); if (screen) return screen;
   calls.push(messages);
   const q = (messages[1].content.match(/Search to answer: "([^"]+)"/) || [])[1] || 'weekly planning';
   const d = fixtureDraft();
@@ -70,6 +79,7 @@ export const goodChat = (calls = []) => async ({ messages }) => {
 // Pages whose body text is really different per search (goodChat's bodies share
 // most sentences, so the near-duplicate gate lets only a few through).
 export const distinctChat = (calls = []) => async (args) => {
+  const screen = keepAll(args.messages); if (screen) return screen;
   const d = JSON.parse((await goodChat(calls)(args)).answer.replace(/^```json\n|\n```$/g, ''));
   const q = d.h1;
   const vocab = 'calendar outcome review morning block focus habit notebook energy meeting inbox priority deadline client launch budget hiring sprint retro goal metric team weekend travel sleep coffee walk call email draft invoice roadmap pitch investor demo feedback lesson routine checklist template sunday friday quarter month season'.split(' ');

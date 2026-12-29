@@ -9,13 +9,13 @@ import { zeroPublishedVerdict, zeroPublishedStreak, zeroPublishedLine, reasonHea
 import { checkReport } from '../src/report.mjs';
 import { EXIT } from '../src/util.mjs';
 import { stopsInLog } from '../bin/report-stops.mjs';
-import { site, fakeFetch, goodChat, NOW } from './harness.mjs';
+import { site, fakeFetch, goodChat, NOW, keepAll } from './harness.mjs';
 
 const at = (h) => new Date(NOW.getTime() + h * 3600000);
 const runsOf = (root) => JSON.parse(fs.readFileSync(path.join(root, 'data/search-loop/runs.json'), 'utf8'));
 // Every draft fails the page gate the way porchandparty901.com's and wekeepyouspry.com's did on
 // 5 Dec 2026: no verified source, so "facts: needs at least 2 distinct sources ..." on each one.
-const gateFailChat = (inner = goodChat()) => async (args) => {
+const gateFailChat = (inner = goodChat()) => async (args) => { if (keepAll(args.messages)) return keepAll(args.messages);
   const r = await inner(args);
   if (!r.ok || !/Search to answer/.test(args.messages?.[1]?.content || '')) return r;
   const d = JSON.parse(r.answer.replace(/^```json\n|\n```$/g, ''));
