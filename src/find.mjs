@@ -92,10 +92,16 @@ export function relevant(q, cfg) {
 }
 
 // One free-model pass over the best candidates: does this search belong to
-// this site's audience? $0 route only; if it cannot answer, the lexical floor
-// stands and the receipt says the screen was not read.
+// this site's audience, and does the site really offer it? $0 route only. v1.30.0: if it cannot
+// answer, no topic is queued this run (Porch & Party got "Party City" pages from unscreened lists).
 // v1.16.0: the same pass also says which kept queries are comparisons (the person is choosing
 // between options), so a Search Console comparison row gets priority only when a model read it so.
+export function offerBrief(cfg) {
+  const p = cfg.product || {};
+  const list = (l) => (l || []).slice(0, 25).map((s) => `\n- ${s}`).join('');
+  return `${p.facts?.length ? `\nWhat the site really offers:${list(p.facts)}` : ''}${p.lacks?.length ? `\nWhat it does NOT do or offer:${list(p.lacks)}` : ''}`;
+}
+
 export async function relevanceScreen(cfg, list, { chat, fetchImpl }) {
   const keep = new Set();
   const comparison = new Set();
@@ -103,12 +109,15 @@ export async function relevanceScreen(cfg, list, { chat, fetchImpl }) {
   for (let i = 0; i < list.length; i += 50) {
     const batch = list.slice(i, i + 50);
     progress('find', `free-model screen ${i + 1}-${i + batch.length} of ${list.length}`);
-    const r = await chat({ cfg, fetchImpl, maxTokens: 800, messages: [
+    const ask = () => chat({ cfg, fetchImpl, maxTokens: 800, messages: [
       { role: 'system', content: 'You screen search queries for one website. Return ONLY JSON.' },
-      { role: 'user', content: `Site: ${cfg.site_name} (${cfg.base_url}). Audience: ${cfg.audience}. Topics: ${cfg.topics.join(', ')}.\nKeep a query only if a person in this audience would type it AND a page from this site would be a genuinely useful answer (not a different meaning of the words, not a brand, product or navigation search for someone else; a person comparing other products or looking for an alternative to one is this site's audience when the site offers such an option, so keep that search).\nSeparately, for EVERY query (kept or not), say whether it is a comparison: the person is choosing between options ("x vs y", "x or y", "alternatives to x", "x instead of y", "better than x", "switching from x"). A query that only contains such a word with another meaning (a therapy or a part called "replacement") is not a comparison.\nQueries:\n${batch.map((c, j) => `${j}. ${c.query}`).join('\n')}\nReturn {"keep":[numbers],"comparison":[numbers]}` },
+      { role: 'user', content: `Site: ${cfg.site_name} (${cfg.base_url}). Audience: ${cfg.audience}. Topics: ${cfg.topics.join(', ')}.${offerBrief(cfg)}\nKeep a query only if a person in this audience would type it AND a page from this site would be a genuinely useful answer (not a different meaning of the words, not a brand, product or navigation search for someone else; a person comparing other products or looking for an alternative to one is this site's audience when the site offers such an option, so keep that search). Do not keep a query for a product, service or place this site does not offer or is listed above as not doing: a page about it would bring people the site cannot help. Read what the person is trying to get: someone looking for a place to go or book, a shop to buy supplies from, or a kind of business or professional this site is not (a venue, a store, a law firm) is a no, however well the words match. Someone looking for a document, template, form, idea, price or explanation on a subject this site covers is a yes, and so is someone looking to hire help with work this site does, even under another trade name.\nSeparately, for EVERY query (kept or not), say whether it is a comparison: the person is choosing between options ("x vs y", "x or y", "alternatives to x", "x instead of y", "better than x", "switching from x"). A query that only contains such a word with another meaning (a therapy or a part called "replacement") is not a comparison.\nQueries:\n${batch.map((c, j) => `${j}. ${c.query}`).join('\n')}\nReturn {"keep":[numbers],"comparison":[numbers]}` },
     ] });
-    if (!r.ok) return { notRead: r.reason };
-    const j = parseJsonAnswer(r.answer);
+    // Asked twice at most: no topic is queued without this answer, so one bad reply is not the day's end.
+    let r = await ask();
+    let j = r.ok ? parseJsonAnswer(r.answer) : null;
+    if (!Array.isArray(j?.keep)) { r = await ask(); j = r.ok ? parseJsonAnswer(r.answer) : null; }
+    if (!r.ok) return { notRead: r.reason, stop: r.stop || null, rateLimited: Boolean(r.rateLimited) };
     if (!Array.isArray(j?.keep)) return { notRead: 'the free model did not return {"keep":[...]}' };
     for (const n of j.keep) if (batch[n]) keep.add(batch[n]);
     if (!Array.isArray(j.comparison)) comparisonRead = false;
@@ -349,16 +358,15 @@ export async function find(cfg, { fetchImpl = fetch, now = new Date(), index, ch
   let screened = targets;
   const cmpRows = targets.filter((t) => t.signals.comparison_pull);
   if (screen.notRead) {
-    receipt.sources.relevance_screen = `not read: ${screen.notRead} (lexical floor only)`;
-    // A search only the comparison pull found was never measured in the normal window and never
-    // asked of autocomplete: with no model to read it, it is not built this run.
-    // A seed was never measured or asked of autocomplete either: no model, no seed page this run.
-    screened = targets.filter((t) => !t.signals.comparison_only && !t.seed);
+    receipt.sources.relevance_screen = `not read: ${screen.notRead} (no topic queued: every new page needs this check)`;
+    // v1.30.0: fail closed. FIND runs again on the next daily run (see screenRetryDue).
+    screened = [];
     for (const t of targets) if (t.seed) seedTo(t, { status: 'queued', reason: `not built this run: the free-model relevance screen was not read (${screen.notRead})` });
   } else {
-    // Measured rows stand without the keep vote, as before; a comparison-pull row is measured too
-    // (Search Console shows the site for it), so the model's comparison read is its vote (v1.16.0).
-    screened = pool.filter((t) => screen.keep.has(t) || t.signals.gsc_position || (t.signals.comparison_pull && screen.comparison?.has(t)));
+    // v1.30.0: every topic needs the keep vote, one Search Console already shows us for included:
+    // being shown for "party store" does not make the site a party store.
+    screened = pool.filter((t) => screen.keep.has(t));
+    for (const t of screened) t.screened = true;
     receipt.sources.relevance_screen = `ok: kept ${screened.length} of ${pool.length} (free model)`;
     for (const t of targets) if (t.seed && !screened.includes(t)) seedTo(t, { status: 'refused', reason: 'the free-model relevance screen kept it off this site\'s list (not this audience, or someone else\'s brand)' });
   }
@@ -403,7 +411,7 @@ export async function find(cfg, { fetchImpl = fetch, now = new Date(), index, ch
   };
   receipt.lanes = { ratio: laneRatio(cfg), can_be_one: screened.filter((t) => t.lane === 'can_be_one').length, striking: screened.filter((t) => t.lane === 'striking').length, weights };
   receipt.counts = { candidates: cands.size, targets: screened.length, strengthen_candidates: strengthen.length, dropped_shared_audience: droppedShared };
-  const out = { schema: 'search-loop-targets-v1', site: cfg.site, week: receipt.week, generated_at: receipt.generated_at, sources: receipt.sources, targets: screened.slice(0, cfg.find.max_targets), strengthen: strengthen.slice(0, 50) };
+  const out = { schema: 'search-loop-targets-v1', site: cfg.site, week: receipt.week, generated_at: receipt.generated_at, sources: receipt.sources, ...(screen.notRead ? { screen_not_read: { reason: String(screen.notRead).slice(0, 400), stop: screen.stop || null, rate_limited: Boolean(screen.rateLimited) } } : {}), targets: screened.slice(0, cfg.find.max_targets), strengthen: strengthen.slice(0, 50) };
   const idsOf = (list) => new Set(list.flatMap((t) => t.ai_miss_ids || []));
   const kept = idsOf(out.targets); const passed = idsOf(screened);
   for (const t of targets) for (const id of t.ai_miss_ids || []) {

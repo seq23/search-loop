@@ -94,7 +94,7 @@ export async function run(opts) {
   const t = L.read('targets', null);
   // BUILD with no target list (fresh checkout, a replay after main moved) finds first.
   // A new AI miss with no page runs FIND again that day, so it is not left for next week.
-  const wantFind = stage === 'find' || (['auto', 'build'].includes(stage) && rulesFor(mode).find === 'weekly' && (!t || (stage === 'auto' && t.week !== isoWeek(now)) || noPage.length > 0));
+  const wantFind = stage === 'find' || (['auto', 'build'].includes(stage) && rulesFor(mode).find === 'weekly' && (!t || (stage === 'auto' && (t.week !== isoWeek(now) || screenRetryDue(t))) || noPage.length > 0));
   if (wantFind && rulesFor(mode).find !== 'never') {
     progress('find', 'start');
     did.find = await find(cfg, { fetchImpl: opts.fetchImpl, now, chat: opts.chat, aiMisses: noPage });
@@ -182,6 +182,9 @@ export async function run(opts) {
 export function githubOutputs(r) {
   return { report: r.out, mode: r.mode, published: r.did.build?.published ?? 0, pages_written: r.written.count ?? 'unknown', pages_dir: path.resolve(r.root, r.cfg.output.dir), ledger_dir: path.resolve(r.root, r.cfg.ledger_dir) };
 }
+
+// v1.30.0: a list whose topic check was not read, or one saved before every topic needed it, is found again on the next daily run.
+function screenRetryDue(t) { return String(t.sources?.relevance_screen || '').startsWith('not read') || (t.targets || []).some((x) => x.kind === 'new' && !x.screened); }
 
 async function main() {
   const o = args(process.argv.slice(2));

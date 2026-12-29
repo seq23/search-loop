@@ -12,7 +12,7 @@ import { run } from '../bin/search-loop.mjs';
 import { checkConfig } from '../src/config.mjs';
 import { draftPrompt, sourcesBrief } from '../src/build.mjs';
 import { FIXTURE_CONFIG_RAW } from '../src/fixture.mjs';
-import { site, fakeFetch, distinctChat, NOW } from './harness.mjs';
+import { site, fakeFetch, distinctChat, NOW, keepAll } from './harness.mjs';
 
 const ledger = (root, f) => JSON.parse(fs.readFileSync(path.join(root, 'data/search-loop', f), 'utf8'));
 const QUERY = 'how to plan my week as a founder';
@@ -26,7 +26,7 @@ const GUESSED = ['https://www.ada.org/resources/ada-library/oral-health-topics/d
 // A writer that cites the listed reference pages when the prompt gives them, otherwise guesses.
 function writer() {
   const draft = distinctChat();
-  return async (args) => {
+  return async (args) => { if (keepAll(args.messages)) return keepAll(args.messages);
     const user = args.messages[1].content;
     if (args.messages[0].content.startsWith('You screen search queries')) {
       const n = [...user.matchAll(/^(\d+)\. /gm)].map((m) => Number(m[1]));

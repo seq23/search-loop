@@ -12,7 +12,7 @@ import { run } from '../bin/search-loop.mjs';
 import { checkConfig } from '../src/config.mjs';
 import { productBrief, productClaims } from '../src/product.mjs';
 import { FIXTURE_CONFIG_RAW } from '../src/fixture.mjs';
-import { site, fakeFetch, distinctChat, NOW } from './harness.mjs';
+import { site, fakeFetch, distinctChat, NOW, keepAll } from './harness.mjs';
 
 const ledger = (root, f) => JSON.parse(fs.readFileSync(path.join(root, 'data/search-loop', f), 'utf8'));
 const SEED = 'weekly planning app with no account';
@@ -26,7 +26,7 @@ const NORMAL = [{ keys: ['how to plan my week as a founder', 'https://example.co
 // otherwise the government pages the real free models guessed (which fail the source check).
 function writer() {
   const draft = distinctChat();
-  return async (args) => {
+  return async (args) => { if (keepAll(args.messages)) return keepAll(args.messages);
     const sys = args.messages[0].content;
     const user = args.messages[1].content;
     if (sys.startsWith('You screen search queries')) {

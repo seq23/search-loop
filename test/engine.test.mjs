@@ -17,7 +17,7 @@ import { routeFor } from '../src/free-reader.mjs';
 import { PLAN } from './plan-fixture.mjs';
 import { dueCheckpoints } from '../src/check.mjs';
 
-import { site, fakeFetch, goodChat, distinctChat, filler, NOW } from './harness.mjs';
+import { site, fakeFetch, goodChat, distinctChat, filler, NOW, keepAll } from './harness.mjs';
 
 
 test('self-test passes and catches every broken shape', async () => {
@@ -139,7 +139,7 @@ test('a model plan that cannot be read is a named stop line in BUILD, never a qu
 test('a draft under 75% of a floor keeps failing the gate and is dropped, never published', async () => {
   const root = site();
   // Under 450 words (75% of the 600 aim): thin, dropped.
-  const thin = async () => { const d = fixtureDraft(); d.sections = d.sections.slice(0, 1).map((x) => ({ ...x, paragraphs: x.paragraphs.slice(0, 1) })); d.faq = d.faq.slice(0, 3); return { ok: true, answer: JSON.stringify(d) }; };
+  const thin = async (args) => { if (keepAll(args.messages)) return keepAll(args.messages); const d = fixtureDraft(); d.sections = d.sections.slice(0, 1).map((x) => ({ ...x, paragraphs: x.paragraphs.slice(0, 1) })); d.faq = d.faq.slice(0, 3); return { ok: true, answer: JSON.stringify(d) }; };
   const r = await run({ root, now: NOW, 'global-mode': 'normal', fetchImpl: fakeFetch(), chat: thin });
   assert.equal(r.did.build.published, 0);
   const book = JSON.parse(fs.readFileSync(path.join(root, 'data/search-loop/pages.json')));
@@ -185,7 +185,7 @@ const days = (from, n, perDay) => Array.from({ length: n }, (_, i) => ({ keys: [
 const window = (prevPerDay, lastPerDay) => [...days('2026-09-05', 28, prevPerDay), ...days('2026-10-03', 28, lastPerDay)];
 function seed(root, queries) {
   fs.mkdirSync(path.join(root, 'data/search-loop'), { recursive: true });
-  fs.writeFileSync(path.join(root, 'data/search-loop/targets.json'), JSON.stringify({ schema: 'search-loop-targets-v1', week: isoWeek(NOW), targets: queries.map((query, i) => ({ query, kind: 'new', score: 50 - i, signals: {} })), strengthen: [] }));
+  fs.writeFileSync(path.join(root, 'data/search-loop/targets.json'), JSON.stringify({ schema: 'search-loop-targets-v1', week: isoWeek(NOW), targets: queries.map((query, i) => ({ query, kind: 'new', screened: true, score: 50 - i, signals: {} })), strengthen: [] }));
 }
 const DISTINCT_QUERIES = ['how to pay contractors on time', 'invoice reminders for freelancers', 'hiring your first engineer', 'quarterly board meeting agenda', 'pricing a consulting retainer', 'choosing a payroll provider'];
 const capFile = (root) => JSON.parse(fs.readFileSync(path.join(root, 'data/search-loop/cap.json')));
@@ -265,7 +265,7 @@ test('a same-intent search becomes a strengthen brief for the existing URL, neve
   // same answer: a second search whose draft repeats an engine page's answer is redirected after drafting
   const root2 = site();
   seed(root2, ['how to pay contractors on time', 'invoice reminders for freelancers']);
-  const sameAnswer = async (args) => { const a = JSON.parse((await goodChat()(args)).answer.replace(/^```json\n|\n```$/g, '')); a.direct_answer = fixtureDraft().direct_answer; return { ok: true, answer: JSON.stringify(a) }; };
+  const sameAnswer = async (args) => { if (keepAll(args.messages)) return keepAll(args.messages); const a = JSON.parse((await goodChat()(args)).answer.replace(/^```json\n|\n```$/g, '')); a.direct_answer = fixtureDraft().direct_answer; return { ok: true, answer: JSON.stringify(a) }; };
   await run({ root: root2, now: NOW, 'global-mode': 'normal', stage: 'build', fetchImpl: fakeFetch(), chat: sameAnswer });
   const b2 = JSON.parse(fs.readFileSync(path.join(root2, 'data/search-loop/pages.json')));
   assert.equal(b2.pages.length, 1);
@@ -392,7 +392,7 @@ test('a source that refuses the check is named to the model, which swaps it and 
   const BAD = 'https://refuses.example.org/consumer-advice';
   const fetchImpl = async (u, i) => (String(u).startsWith('https://refuses.example.org') ? new Response('Forbidden', { status: 403 }) : fakeFetch()(u, i));
   // The model swaps the source only when the fix pass names the refused URL and why.
-  const chat = (swaps) => async (args) => {
+  const chat = (swaps) => async (args) => { if (keepAll(args.messages)) return keepAll(args.messages);
     const d = JSON.parse((await distinctChat()(args)).answer);
     if (!/Search to answer/.test(args.messages[1].content)) return { ok: true, answer: JSON.stringify(d) };
     const told = args.messages[1].content.includes(`${BAD} (HTTP 403`);
@@ -412,7 +412,7 @@ test('a source that refuses the check is named to the model, which swaps it and 
 
 test('a draft the model marks off-audience is dropped with the reason', async () => {
   const root = site();
-  const r = await run({ root, now: NOW, 'global-mode': 'normal', fetchImpl: fakeFetch(), chat: async () => ({ ok: true, answer: '{"skip":"different meaning"}' }) });
+  const r = await run({ root, now: NOW, 'global-mode': 'normal', fetchImpl: fakeFetch(), chat: async (args) => keepAll(args.messages) || ({ ok: true, answer: '{"skip":"different meaning"}' }) });
   assert.equal(r.did.build.published, 0);
   const book = JSON.parse(fs.readFileSync(path.join(root, 'data/search-loop/pages.json')));
   assert.match(JSON.stringify(book.dropped), /off-audience/);
@@ -421,7 +421,7 @@ test('a draft the model marks off-audience is dropped with the reason', async ()
 test('a draft that only misses style or over-limit aims is published, with its notes kept (never dropped)', async () => {
   const root = site();
   const base = goodChat(); // distinct pages per search (near-duplicates still block)
-  const styled = async (args) => {
+  const styled = async (args) => { if (keepAll(args.messages)) return keepAll(args.messages);
     const d = JSON.parse((await base(args)).answer.replace(/^```json\n|\n```$/g, ''));
     d.title_lead = `${d.title_lead} when everything is on fire and nothing works — Example Planner`;
     d.direct_answer += ' ' + d.direct_answer; // ~100 words, over the 60 aim
@@ -461,10 +461,11 @@ test('a model that never answers leaves the search queued (not dropped); BUILD w
   const root = site();
   const down = async () => ({ ok: false, stop: 'NO_FREE_MODEL', rateLimited: false, reason: 'all empty' });
   const r = await run({ root, now: NOW, 'global-mode': 'normal', stage: 'build', fetchImpl: fakeFetch(), chat: down });
-  assert.ok(r.did.find && r.did.find.targets > 0, 'build stage ran FIND because no targets existed');
-  const book = JSON.parse(fs.readFileSync(path.join(root, 'data/search-loop/pages.json')));
-  assert.equal(book.dropped.length, 0);
-  assert.ok(r.did.build.model_failed >= 1);
+  assert.ok(r.did.find, 'build stage ran FIND because no targets existed');
+  assert.equal(r.did.find.targets, 0, 'v1.30.0: no topic check, no topic queued');
+  const f = path.join(root, 'data/search-loop/pages.json');
+  assert.equal(fs.existsSync(f) ? JSON.parse(fs.readFileSync(f)).dropped.length : 0, 0);
+  assert.ok(r.did.build.lanes_out && !r.did.build.published);
 });
 
 test('freeChat goes through the plan reader: answer, rate-limited stop, unreadable plan, paid cost, dead endpoint', async () => {
@@ -844,7 +845,7 @@ test('BUILD names related pages to the model by their H1, not the "Title | Site"
 test('a draft that never gives a facts_heading is asked again, then published with its facts under "Sources"', async () => {
   const root = site();
   const calls = [];
-  const noHeading = async (args) => { const d = JSON.parse((await distinctChat(calls)(args)).answer); delete d.facts_heading; return { ok: true, answer: JSON.stringify(d) }; };
+  const noHeading = async (args) => { if (keepAll(args.messages)) return keepAll(args.messages); const d = JSON.parse((await distinctChat(calls)(args)).answer); delete d.facts_heading; return { ok: true, answer: JSON.stringify(d) }; };
   const r = await run({ root, now: NOW, 'global-mode': 'normal', fetchImpl: fakeFetch({ gscRows: [{ keys: ['how to plan my week as a founder', 'https://example.com/weekly-planning/'], clicks: 0, impressions: 40, position: 12 }] }), chat: noHeading });
   assert.ok(r.did.build.published > 0, `published: ${r.report.notes.join(' | ')}`);
   assert.ok(calls.some((m) => /needs a facts_heading/.test(m[1].content)), 'the missing heading was asked for again');

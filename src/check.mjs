@@ -148,7 +148,18 @@ export async function check(cfg, { rules: modeRules, mode, now = new Date(), fet
       if (!r.ok) { inspectFail = r.reason; break; }
       p.inspected_at = today; p.indexed = r.indexed; if (r.indexed && !p.indexed_at) p.indexed_at = today;
     }
-    measured++; if (p.indexed && daysBetween(p.published_at, p.indexed_at) <= INDEX_WINDOW_DAYS + 7) indexed++;
+    measured++; if (p.indexed && p.indexed_at && daysBetween(p.published_at, p.indexed_at) <= INDEX_WINDOW_DAYS + 7) indexed++;
+  }
+  // v1.30.0: every page past the window is asked again weekly, listed ones too: "listed once" is not
+  // "listed" (KeepMyProof lost nearly every page and its record still said indexed). Oldest read first.
+  if (!g.notRead && !inspectFail) {
+    const again = live.filter((p) => daysBetween(p.published_at, today) >= INDEX_WINDOW_DAYS && daysBetween(p.inspected_at || p.published_at, today) >= 7).sort((a, b) => String(a.inspected_at || '').localeCompare(String(b.inspected_at || '')));
+    for (const p of again) {
+      if (pastSoft()) { inspectFail = "the run's time budget was used before every page was inspected"; break; }
+      const r = await inspectUrl(g.site, p.url, { fetchImpl });
+      if (!r.ok) { inspectFail = r.reason; break; }
+      p.inspected_at = today; p.indexed = r.indexed; if (r.indexed && !p.indexed_at) p.indexed_at = today;
+    }
   }
   res.indexed = live.filter((p) => p.indexed).length;
   if (inspectFail) { res.indexNote = `URL Inspection: ${inspectFail}`; notes.push(`not read: index status for ${measured ? 'some' : 'the'} pages 14-42 days old (${res.indexNote})`); }

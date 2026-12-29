@@ -19,7 +19,7 @@ const QUERIES = ['weekly budget template', 'how to pay contractors on time'];
 
 function seed(root, queries) {
   fs.mkdirSync(path.join(root, 'data/search-loop'), { recursive: true });
-  fs.writeFileSync(path.join(root, 'data/search-loop/targets.json'), JSON.stringify({ schema: 'search-loop-targets-v1', week: isoWeek(NOW), targets: queries.map((query, i) => ({ query, kind: 'new', score: 50 - i, signals: {} })), strengthen: [] }));
+  fs.writeFileSync(path.join(root, 'data/search-loop/targets.json'), JSON.stringify({ schema: 'search-loop-targets-v1', week: isoWeek(NOW), targets: queries.map((query, i) => ({ query, kind: 'new', screened: true, score: 50 - i, signals: {} })), strengthen: [] }));
 }
 const questionPages = (root) => { try { return fs.readdirSync(path.join(root, 'questions')); } catch { return []; } };
 const draftCalls = (calls) => calls.filter((m) => /Search to answer/.test(m[1]?.content || '')).length;

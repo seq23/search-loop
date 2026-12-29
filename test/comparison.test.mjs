@@ -130,26 +130,28 @@ test('dedupe: a comparison row the normal pull also has (and the same query on t
   assert.equal(t[0].signals.comparison_only, undefined, 'not marked as found by the comparison pull alone');
 });
 
-test('dedupe: a comparison row autocomplete also finds is one ordinary target when the screen is down', async () => {
+test('dedupe: a comparison row autocomplete also finds is one target; with the screen down nothing is queued', async () => {
   // Autocomplete answers seed "daily planning routine" with "daily planning routine template" (harness).
   const q = 'daily planning routine template';
   const root = site();
-  await run({ root, now: NOW, stage: 'find', 'global-mode': 'normal', fetchImpl: fakeFetch({ gscRows: NORMAL, cmpRows: [row(q, 44)] }), chat: screenChat({ down: true }) });
+  await run({ root, now: NOW, stage: 'find', 'global-mode': 'normal', fetchImpl: fakeFetch({ gscRows: NORMAL, cmpRows: [row(q, 44)] }), chat: screenChat() });
   const t = ledger(root, 'targets.json').targets.filter((x) => x.query === q);
-  assert.equal(t.length, 1, 'still queued once: autocomplete found it too, so it is not a comparison-pull-only row');
-  assert.ok(!t[0].comparison, 'no comparison priority without the model');
+  assert.equal(t.length, 1, 'queued once');
+  assert.ok(!t[0].comparison, 'no comparison priority unless the model says so');
   assert.equal(t[0].signals.comparison_pull, true);
+  const root2 = site();
+  await run({ root: root2, now: NOW, stage: 'find', 'global-mode': 'normal', fetchImpl: fakeFetch({ gscRows: NORMAL, cmpRows: [row(q, 44)] }), chat: screenChat({ down: true }) });
+  assert.deepEqual(ledger(root2, 'targets.json').targets, []);
 });
 
-test('a comparison-pull row stands on the model\'s comparison read like a measured row; unconfirmed and unkept, it is not queued', async () => {
+test('v1.30.0: a comparison-pull row needs the keep vote too; a comparison the model did not keep is not queued', async () => {
   const root = site();
   const other = 'weekly planning compared with a team standup notes';
   const cmpRows = [row(ALT, 44, 6), row(other, 52, 4)];
   // The model keeps neither (it reads both as about someone else's product), confirms ALT as a comparison.
   await run({ root, now: NOW, stage: 'find', 'global-mode': 'normal', fetchImpl: fakeFetch({ gscRows: NORMAL, cmpRows }), chat: screenChat({ isKept: (q) => q !== ALT && q !== other, isComparison: (q) => q === ALT }) });
   const t = ledger(root, 'targets.json').targets;
-  assert.equal(t[0].query, ALT);
-  assert.equal(t[0].comparison, true);
+  assert.ok(t.length > 0 && !t.some((x) => x.query === ALT), 'a comparison about something this site does not offer is not queued');
   assert.ok(!t.some((x) => x.query === other), 'neither kept nor a comparison nor measured in the window: not queued');
 });
 
